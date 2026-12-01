@@ -28,6 +28,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Fixed
 
+- [SIL.LCModel] The autosave timer reads `ILcmUI.SynchronizeInvoke` on every tick, keeps at most one save queued on it, and logs a target that stops running work, so autosave recovers when the host's window changes (#419, LT-22928)
+- [SIL.LCModel] A shared XML project pulls other peers' commits within seconds of the user pausing, and within 30 seconds while the user stays active, instead of waiting up to 5 minutes (#420, LT-21729)
 - [SIL.LCModel] BaseStyleInfo now loads default font features (ktptFontVariations) from style rules, fixing font features set as style defaults being dropped on reload (LT-22351)
 - [SIL.LCModel] BaseStyleInfo no longer clobbers ws-specific font overrides inherited from a based-on style with the default font info's merely-inherited values; only explicitly-set default properties are propagated to ws overrides (LT-22351)
 - [SIL.LCModel] BulletInfo now decodes all properties of an encoded bullet font info instead of stopping at the first string property, fixing bullet font features (ktptFontVariations) being lost when a bullet font name was also set (LT-22351)
