@@ -3437,26 +3437,33 @@ namespace SIL.LCModel.DomainImpl
 			var homoForm = HomographFormKey;
 			if (LexemeFormOA != null && le.LexemeFormOA != null)
 			{
+				var otherForm = le.LexemeFormOA;
+				var sameClass = LexemeFormOA.ClassID == otherForm.ClassID;
+				var differentMorphType = otherForm.MorphTypeRA != null && LexemeFormOA.MorphTypeRA != otherForm.MorphTypeRA;
+				// An empty form must not leave a blank headword or impose its morph type on the other form,
+				// so the other form takes its place, along with any references to it.
+				if (IsEmptyForm(LexemeFormOA) && !IsEmptyForm(otherForm) && (!sameClass || differentMorphType))
+				{
+					MoveLexemeFormFrom(le, form =>
+					{
+						ReplaceReferences(LexemeFormOA, form);
+						LexemeFormOA = form;
+					});
+				}
 				//  merge the LexemeForm objects first, if this is possible.  This is important, because otherwise the
 				// LexemeForm objects would not get merged, and that is needed for proper handling
 				// of references and back references. An empty form has nothing to lose, so it can be joined
 				// with any form of its class.
-				if (LexemeFormOA.ClassID == le.LexemeFormOA.ClassID &&
-					(IsDuplicateForm(LexemeFormOA, le.LexemeFormOA) || IsEmptyForm(LexemeFormOA) || IsEmptyForm(le.LexemeFormOA)))
+				else if (sameClass &&
+					(IsDuplicateForm(LexemeFormOA, otherForm) || IsEmptyForm(LexemeFormOA) || IsEmptyForm(otherForm)))
 				{
-					LexemeFormOA.MergeObject(le.LexemeFormOA, fLoseNoStringData);
+					LexemeFormOA.MergeObject(otherForm, fLoseNoStringData);
 					le.LexemeFormOA = null;
 				}
 				// Otherwise, make the other LF an allomorph, so that it keeps its own restrictions.
-				else if (!IsEmptyForm(le.LexemeFormOA))
+				else if (!IsEmptyForm(otherForm))
 				{
-					// Order here is important. We must update any homographs of the entry that is going away.
-					// We must do that AFTER we remove its lexeme form so that it is no longer a homograph.
-					// We must record what form we need to adjust the homographs of BEFORE we change it.
-					var otherHomoForm = le.HomographFormKey;
-					AlternateFormsOS.Add(le.LexemeFormOA);
-					if (le.HomographNumber != 0)
-						((LexEntry)le).UpdateHomographs(otherHomoForm);
+					MoveLexemeFormFrom(le, form => AlternateFormsOS.Add(form));
 				}
 			}
 
@@ -3547,6 +3554,20 @@ namespace SIL.LCModel.DomainImpl
 			// If the user merged one homograph into another of the same form, we
 			// need to recalculate the homograph numbers (LT-13152):
 			UpdateHomographs(homoForm);
+		}
+
+		/// <summary>
+		/// Move the lexeme form of an entry that is being merged into this one, using the given action.
+		/// </summary>
+		private static void MoveLexemeFormFrom(ILexEntry source, Action<IMoForm> move)
+		{
+			// Order here is important. We must update any homographs of the entry that is going away.
+			// We must do that AFTER we remove its lexeme form so that it is no longer a homograph.
+			// We must record what form we need to adjust the homographs of BEFORE we change it.
+			var sourceHomoForm = source.HomographFormKey;
+			move(source.LexemeFormOA);
+			if (source.HomographNumber != 0)
+				((LexEntry)source).UpdateHomographs(sourceHomoForm);
 		}
 
 		/// <summary>
