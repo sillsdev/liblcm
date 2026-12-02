@@ -589,10 +589,11 @@ namespace SIL.LCModel.Infrastructure.Impl
 						newbies[newObj.Guid] = newObj;
 					}
 				}
-				foreignNewbies.AddRange(newbies.Values);
-				foreignDirtballs.AddRange(dirtballs.Values);
-				foreignGoners.AddRange(from guid in goners select idFactory.FromGuid(guid));
 			}
+			// The dictionaries hold the net effect of every unseen commit, so copy them out once.
+			foreignNewbies.AddRange(newbies.Values);
+			foreignDirtballs.AddRange(dirtballs.Values);
+			foreignGoners.AddRange(from guid in goners select idFactory.FromGuid(guid));
 			return true;
 		}
 
