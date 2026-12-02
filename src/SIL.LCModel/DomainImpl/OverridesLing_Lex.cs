@@ -3435,27 +3435,29 @@ namespace SIL.LCModel.DomainImpl
 				return;
 
 			var homoForm = HomographFormKey;
-			// If the lexeme forms don't match, and they both have content in the vernacular, make the other LF an allomorph.
-			if (LexemeFormOA != null && le.LexemeFormOA != null &&
-				LexemeFormOA.Form.VernacularDefaultWritingSystem != null && le.LexemeFormOA.Form.VernacularDefaultWritingSystem != null
-				&& LexemeFormOA.Form.VernacularDefaultWritingSystem.Text != le.LexemeFormOA.Form.VernacularDefaultWritingSystem.Text
-				&& LexemeFormOA.Form.VernacularDefaultWritingSystem.Text != null && le.LexemeFormOA.Form.VernacularDefaultWritingSystem.Text != null)
+			if (LexemeFormOA != null && le.LexemeFormOA != null)
 			{
-				// Order here is important. We must update any homographs of the entry that is going away.
-				// We must do that AFTER we remove its lexeme form so that it is no longer a homograph.
-				// We must record what form we need to adjust the homographs of BEFORE we change it.
-				var otherHomoForm = le.HomographFormKey;
-				AlternateFormsOS.Add(le.LexemeFormOA);
-				if (le.HomographNumber != 0)
-					((LexEntry)le).UpdateHomographs(otherHomoForm);
-			}
-			//  merge the LexemeForm objects first, if this is possible.  This is important, because otherwise the
-			// LexemeForm objects would not get merged, and that is needed for proper handling
-			// of references and back references.
-			if (LexemeFormOA != null && le!.LexemeFormOA != null && LexemeFormOA.ClassID == le.LexemeFormOA.ClassID)
-			{
-				LexemeFormOA.MergeObject(le.LexemeFormOA, fLoseNoStringData);
-				le.LexemeFormOA = null;
+				//  merge the LexemeForm objects first, if this is possible.  This is important, because otherwise the
+				// LexemeForm objects would not get merged, and that is needed for proper handling
+				// of references and back references. An empty form has nothing to lose, so it can be joined
+				// with any form of its class.
+				if (LexemeFormOA.ClassID == le.LexemeFormOA.ClassID &&
+					(IsDuplicateForm(LexemeFormOA, le.LexemeFormOA) || IsEmptyForm(LexemeFormOA) || IsEmptyForm(le.LexemeFormOA)))
+				{
+					LexemeFormOA.MergeObject(le.LexemeFormOA, fLoseNoStringData);
+					le.LexemeFormOA = null;
+				}
+				// Otherwise, make the other LF an allomorph, so that it keeps its own restrictions.
+				else if (!IsEmptyForm(le.LexemeFormOA))
+				{
+					// Order here is important. We must update any homographs of the entry that is going away.
+					// We must do that AFTER we remove its lexeme form so that it is no longer a homograph.
+					// We must record what form we need to adjust the homographs of BEFORE we change it.
+					var otherHomoForm = le.HomographFormKey;
+					AlternateFormsOS.Add(le.LexemeFormOA);
+					if (le.HomographNumber != 0)
+						((LexEntry)le).UpdateHomographs(otherHomoForm);
+				}
 			}
 
 			// If this has entry refs to the merged entry or any of its senses, clear them out, since an object can't
@@ -3513,7 +3515,7 @@ namespace SIL.LCModel.DomainImpl
 					// is marked with [MonoTODO] and might not work as expected in 4.0.
 					if (formToProcess.GetType() == formToConsider.GetType()
 						&& formToProcess.Form.VernacularDefaultWritingSystem.Text == formToConsider.Form.VernacularDefaultWritingSystem.Text
-						&& formToProcess.MorphTypeRA == formToConsider.MorphTypeRA)
+						&& IsDuplicateForm(formToProcess, formToConsider))
 					{
 						formToProcess.MergeObject(formToConsider, fLoseNoStringData);
 						formList.Remove(formToConsider);
@@ -3545,6 +3547,80 @@ namespace SIL.LCModel.DomainImpl
 			// If the user merged one homograph into another of the same form, we
 			// need to recalculate the homograph numbers (LT-13152):
 			UpdateHomographs(homoForm);
+		}
+
+		/// <summary>
+		/// Answer true if joining the two forms loses no distinction between them: same class and morph type,
+		/// no conflicting default vernacular text, and the same restrictions. Joining forms takes the
+		/// union of their reference collections, which would change where either one applies.
+		/// Affix processes are never duplicates, since joining them would concatenate their rules.
+		/// </summary>
+		private static bool IsDuplicateForm(IMoForm a, IMoForm b)
+		{
+			if (a.ClassID != b.ClassID || a is IMoAffixProcess
+				|| a.MorphTypeRA != b.MorphTypeRA || a.IsAbstract != b.IsAbstract)
+			{
+				return false;
+			}
+
+			var aText = a.Form.VernacularDefaultWritingSystem.Text;
+			var bText = b.Form.VernacularDefaultWritingSystem.Text;
+			if (aText != null && bText != null && aText != bText)
+				return false;
+
+			if (a is IMoAffixForm aAffix && !aAffix.InflectionClassesRC.IsEquivalent(((IMoAffixForm)b).InflectionClassesRC))
+				return false;
+
+			switch (a)
+			{
+				case IMoStemAllomorph aStem:
+					var bStem = (IMoStemAllomorph)b;
+					return aStem.PhoneEnvRC.IsEquivalent(bStem.PhoneEnvRC) && aStem.StemNameRA == bStem.StemNameRA;
+				case IMoAffixAllomorph aAllomorph:
+					var bAllomorph = (IMoAffixAllomorph)b;
+					return aAllomorph.PhoneEnvRC.IsEquivalent(bAllomorph.PhoneEnvRC)
+						&& aAllomorph.PositionRS.SequenceEqual(bAllomorph.PositionRS)
+						&& aAllomorph.MsEnvPartOfSpeechRA == bAllomorph.MsEnvPartOfSpeechRA
+						&& AreSameFeatures(aAllomorph.MsEnvFeaturesOA, bAllomorph.MsEnvFeaturesOA);
+				default:
+					return true;
+			}
+		}
+
+		/// <summary>
+		/// Answer true if the two feature structures are equivalent, where a missing one is equivalent to an empty one.
+		/// </summary>
+		private static bool AreSameFeatures(IFsFeatStruc a, IFsFeatStruc b)
+		{
+			if (a == null)
+				return b == null || b.IsEmpty;
+			return a.IsEquivalent(b);
+		}
+
+		/// <summary>
+		/// Answer true if the form has neither text nor restrictions.
+		/// </summary>
+		private static bool IsEmptyForm(IMoForm form)
+		{
+			if (form is IMoAffixProcess
+				|| form.Form.AvailableWritingSystemIds.Any(ws => !string.IsNullOrEmpty(form.Form.get_String(ws).Text)))
+			{
+				return false;
+			}
+
+			if (form is IMoAffixForm affix && affix.InflectionClassesRC.Count > 0)
+				return false;
+
+			switch (form)
+			{
+				case IMoStemAllomorph stem:
+					return stem.PhoneEnvRC.Count == 0 && stem.StemNameRA == null;
+				case IMoAffixAllomorph allomorph:
+					return allomorph.PhoneEnvRC.Count == 0 && allomorph.PositionRS.Count == 0
+						&& allomorph.MsEnvPartOfSpeechRA == null && AreSameFeatures(allomorph.MsEnvFeaturesOA, null);
+				default:
+					return true;
+			}
 		}
 
 		/// <summary>

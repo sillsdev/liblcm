@@ -1995,6 +1995,189 @@ namespace SIL.LCModel.DomainImpl
 			}
 		}
 
+		[Test]
+		public void MergeObject_LexemeFormsWithDifferentInflectionClasses_BothKept()
+		{
+			UndoableUnitOfWorkHelper.Do("undo", "redo", m_actionHandler,
+				() =>
+				{
+					var classX = MakeInflectionClass();
+					var classY = MakeInflectionClass();
+					var keeper = MakeAffixWithForm("ra", MoMorphTypeTags.kguidMorphSuffix);
+					var source = MakeAffixWithForm("ra", MoMorphTypeTags.kguidMorphSuffix);
+					var keeperForm = (IMoAffixAllomorph)keeper.LexemeFormOA;
+					var sourceForm = (IMoAffixAllomorph)source.LexemeFormOA;
+					keeperForm.InflectionClassesRC.Add(classX);
+					sourceForm.InflectionClassesRC.Add(classY);
+
+					keeper.MergeObject(source, true);
+
+					Assert.That(keeper.LexemeFormOA, Is.SameAs(keeperForm));
+					Assert.That(keeper.AlternateFormsOS, Is.EqualTo(new[] { sourceForm }));
+					Assert.That(keeperForm.InflectionClassesRC, Is.EquivalentTo(new[] { classX }));
+					Assert.That(sourceForm.InflectionClassesRC, Is.EquivalentTo(new[] { classY }));
+				});
+		}
+
+		[Test]
+		public void MergeObject_LexemeFormsWithDifferentEnvironments_BothKept()
+		{
+			UndoableUnitOfWorkHelper.Do("undo", "redo", m_actionHandler,
+				() =>
+				{
+					var environmentX = MakeEnvironment();
+					var environmentY = MakeEnvironment();
+					var keeper = MakeAffixWithForm("ra", MoMorphTypeTags.kguidMorphSuffix);
+					var source = MakeAffixWithForm("ra", MoMorphTypeTags.kguidMorphSuffix);
+					var keeperForm = (IMoAffixAllomorph)keeper.LexemeFormOA;
+					var sourceForm = (IMoAffixAllomorph)source.LexemeFormOA;
+					keeperForm.PhoneEnvRC.Add(environmentX);
+					sourceForm.PhoneEnvRC.Add(environmentY);
+
+					keeper.MergeObject(source, true);
+
+					Assert.That(keeper.AlternateFormsOS, Is.EqualTo(new[] { sourceForm }));
+					Assert.That(keeperForm.PhoneEnvRC, Is.EquivalentTo(new[] { environmentX }));
+					Assert.That(sourceForm.PhoneEnvRC, Is.EquivalentTo(new[] { environmentY }));
+				});
+		}
+
+		[Test]
+		public void MergeObject_DuplicateForms_Joined()
+		{
+			UndoableUnitOfWorkHelper.Do("undo", "redo", m_actionHandler,
+				() =>
+				{
+					var inflectionClass = MakeInflectionClass();
+					var environment = MakeEnvironment();
+					var keeper = MakeAffixWithForm("ra", MoMorphTypeTags.kguidMorphSuffix);
+					var source = MakeAffixWithForm("ra", MoMorphTypeTags.kguidMorphSuffix);
+					foreach (var entry in new[] { keeper, source })
+					{
+						var lexemeForm = (IMoAffixAllomorph)entry.LexemeFormOA;
+						lexemeForm.InflectionClassesRC.Add(inflectionClass);
+						lexemeForm.PhoneEnvRC.Add(environment);
+						var alternate = MakeAllomorph(entry, "la");
+						alternate.PhoneEnvRC.Add(environment);
+					}
+
+					keeper.MergeObject(source, true);
+
+					var keeperForm = (IMoAffixAllomorph)keeper.LexemeFormOA;
+					Assert.That(keeperForm.InflectionClassesRC, Is.EquivalentTo(new[] { inflectionClass }));
+					Assert.That(keeperForm.PhoneEnvRC, Is.EquivalentTo(new[] { environment }));
+					Assert.That(keeper.AlternateFormsOS.Count, Is.EqualTo(1));
+					Assert.That(((IMoStemAllomorph)keeper.AlternateFormsOS[0]).PhoneEnvRC,
+						Is.EquivalentTo(new[] { environment }));
+				});
+		}
+
+		[Test]
+		public void MergeObject_AlternateFormsWithDifferentInflectionClasses_BothKept()
+		{
+			UndoableUnitOfWorkHelper.Do("undo", "redo", m_actionHandler,
+				() =>
+				{
+					var classX = MakeInflectionClass();
+					var classY = MakeInflectionClass();
+					var keeper = MakeAffixWithForm("ra", MoMorphTypeTags.kguidMorphSuffix);
+					var source = MakeAffixWithForm("ra", MoMorphTypeTags.kguidMorphSuffix);
+					var keeperAlternate = MakeAffixAlternate(keeper, "la");
+					var sourceAlternate = MakeAffixAlternate(source, "la");
+					keeperAlternate.InflectionClassesRC.Add(classX);
+					sourceAlternate.InflectionClassesRC.Add(classY);
+
+					keeper.MergeObject(source, true);
+
+					Assert.That(keeper.AlternateFormsOS, Is.EqualTo(new[] { keeperAlternate, sourceAlternate }));
+					Assert.That(keeperAlternate.InflectionClassesRC, Is.EquivalentTo(new[] { classX }));
+					Assert.That(sourceAlternate.InflectionClassesRC, Is.EquivalentTo(new[] { classY }));
+				});
+		}
+
+		[Test]
+		public void MergeObject_StemAllomorphsWithDifferentStemNames_BothKept()
+		{
+			UndoableUnitOfWorkHelper.Do("undo", "redo", m_actionHandler,
+				() =>
+				{
+					var partOfSpeech = MakePartOfSpeech();
+					var stemName = Cache.ServiceLocator.GetInstance<IMoStemNameFactory>().Create();
+					partOfSpeech.StemNamesOC.Add(stemName);
+					var keeper = MakeEntryWithForm("ra");
+					var source = MakeEntryWithForm("ra");
+					var sourceForm = (IMoStemAllomorph)source.LexemeFormOA;
+					sourceForm.StemNameRA = stemName;
+
+					keeper.MergeObject(source, true);
+
+					Assert.That(keeper.AlternateFormsOS, Is.EqualTo(new[] { sourceForm }));
+					Assert.That(((IMoStemAllomorph)keeper.LexemeFormOA).StemNameRA, Is.Null);
+				});
+		}
+
+		[Test]
+		public void MergeObject_AffixProcessForms_NeverJoined()
+		{
+			UndoableUnitOfWorkHelper.Do("undo", "redo", m_actionHandler,
+				() =>
+				{
+					var keeper = MakeAffixProcessEntry("ra", MoMorphTypeTags.kguidMorphSuffix);
+					var source = MakeAffixProcessEntry("ra", MoMorphTypeTags.kguidMorphSuffix);
+					var sourceForm = source.LexemeFormOA;
+					var inputCount = ((IMoAffixProcess)keeper.LexemeFormOA).InputOS.Count;
+
+					keeper.MergeObject(source, true);
+
+					Assert.That(keeper.AlternateFormsOS, Is.EqualTo(new[] { sourceForm }));
+					Assert.That(((IMoAffixProcess)keeper.LexemeFormOA).InputOS.Count, Is.EqualTo(inputCount));
+				});
+		}
+
+		[Test]
+		public void MergeObject_EmptyLexemeForm_FilledFromOtherEntry()
+		{
+			UndoableUnitOfWorkHelper.Do("undo", "redo", m_actionHandler,
+				() =>
+				{
+					var inflectionClass = MakeInflectionClass();
+					var keeper = MakeEntry();
+					var keeperForm = MakeAffixForm(keeper, MoMorphTypeTags.kguidMorphSuffix);
+					var source = MakeAffixWithForm("ra", MoMorphTypeTags.kguidMorphSuffix);
+					((IMoAffixAllomorph)source.LexemeFormOA).InflectionClassesRC.Add(inflectionClass);
+
+					keeper.MergeObject(source, true);
+
+					Assert.That(keeper.LexemeFormOA, Is.SameAs(keeperForm));
+					Assert.That(keeperForm.Form.VernacularDefaultWritingSystem.Text, Is.EqualTo("ra"));
+					Assert.That(keeperForm.InflectionClassesRC, Is.EquivalentTo(new[] { inflectionClass }));
+					Assert.That(keeper.AlternateFormsOS, Is.Empty);
+				});
+		}
+
+		private IMoInflClass MakeInflectionClass()
+		{
+			var inflectionClass = Cache.ServiceLocator.GetInstance<IMoInflClassFactory>().Create();
+			MakePartOfSpeech().InflectionClassesOC.Add(inflectionClass);
+			return inflectionClass;
+		}
+
+		private IPhEnvironment MakeEnvironment()
+		{
+			var environment = Cache.ServiceLocator.GetInstance<IPhEnvironmentFactory>().Create();
+			Cache.LangProject.PhonologicalDataOA.EnvironmentsOS.Add(environment);
+			return environment;
+		}
+
+		private IMoAffixAllomorph MakeAffixAlternate(ILexEntry entry, string form)
+		{
+			var result = Cache.ServiceLocator.GetInstance<IMoAffixAllomorphFactory>().Create();
+			entry.AlternateFormsOS.Add(result);
+			result.MorphTypeRA = entry.LexemeFormOA.MorphTypeRA;
+			result.Form.VernacularDefaultWritingSystem = MakeVernString(form);
+			return result;
+		}
+
 		/// <summary>
 		/// Things with the same LexemeForm and different morph types are not homographs.
 		/// </summary>
