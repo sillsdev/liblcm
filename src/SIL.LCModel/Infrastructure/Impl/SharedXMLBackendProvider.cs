@@ -12,6 +12,7 @@ using ProtoBuf;
 using SIL.LCModel.DomainServices.DataMigration;
 using SIL.LCModel.Utils;
 using SIL.PlatformUtilities;
+using SIL.Reporting;
 using SIL.Threading;
 
 namespace SIL.LCModel.Infrastructure.Impl
@@ -37,6 +38,11 @@ namespace SIL.LCModel.Infrastructure.Impl
 		private readonly Guid m_peerID;
 		private readonly Dictionary<int, Process> m_peerProcesses;
 		private string m_commitLogDir;
+		/// <summary>
+		/// Set once this peer has found that another peer's commit is missing from the log. The peer can
+		/// no longer reconcile with the other peers, so every later commit throws until the project is reopened.
+		/// </summary>
+		private bool m_mustReload;
 
 		public SharedXMLBackendProvider(LcmCache cache, IdentityMap identityMap, ICmObjectSurrogateFactory surrogateFactory, IFwMetaDataCacheManagedInternal mdc,
 			IDataMigrationManager dataMigrationManager, ILcmUI ui, ILcmDirectories dirs, LcmSettings settings)
@@ -378,6 +384,9 @@ namespace SIL.LCModel.Infrastructure.Impl
 		{
 			using (m_commitLogMutex.Lock())
 			{
+				if (m_mustReload)
+					throw new LcmReloadRequiredException(ReloadRequiredMessage);
+
 				CommitLogMetadata metadata;
 				using (MemoryMappedViewStream stream = m_commitLogMetadata.CreateViewStream())
 				{
@@ -387,7 +396,21 @@ namespace SIL.LCModel.Infrastructure.Impl
 				List<ICmObjectSurrogate> foreignNewbies;
 				List<ICmObjectSurrogate> foreignDirtballs;
 				List<ICmObjectId> foreignGoners;
-				if (GetUnseenForeignChanges(metadata, out foreignNewbies, out foreignDirtballs, out foreignGoners))
+				bool haveForeignChanges;
+				try
+				{
+					haveForeignChanges = GetUnseenForeignChanges(metadata, out foreignNewbies, out foreignDirtballs, out foreignGoners);
+				}
+				catch (LcmReloadRequiredException e)
+				{
+					// This peer can never catch up, so it stops holding records in the log for the other peers.
+					m_mustReload = true;
+					metadata.Peers[m_peerID].Generation = metadata.CurrentGeneration;
+					SaveMetadata(metadata);
+					Logger.WriteEvent($"Shared XML peer {m_peerID}: {e.Message}");
+					throw;
+				}
+				if (haveForeignChanges)
 				{
 					// we have now seen every commit generation
 					metadata.Peers[m_peerID].Generation = metadata.CurrentGeneration;
@@ -447,11 +470,19 @@ namespace SIL.LCModel.Infrastructure.Impl
 					Serializer.SerializeWithLengthPrefix(buffer, commitRec, PrefixStyle.Base128, 1);
 					if (metadata.LogLength + buffer.Length > m_settings.SharedXMLBackendCommitLogSize)
 					{
-						// if this peer is the master, then just skip this commit
-						// other peers will not be able to continue when it cannot find the missing commit, but
-						// the master peer can keep going
+						bool recordLargerThanLog = buffer.Length > m_settings.SharedXMLBackendCommitLogSize;
+						string reason = recordLargerThanLog
+							? $"The commit ({buffer.Length} bytes) is larger than the whole commit log ({m_settings.SharedXMLBackendCommitLogSize} bytes)."
+							: $"The commit log is full ({metadata.LogLength} of {m_settings.SharedXMLBackendCommitLogSize} bytes used, {buffer.Length} needed).";
 						if (metadata.Master != m_peerID)
-							throw new InvalidOperationException("The current commit cannot be written to the commit log, because it is full.");
+						{
+							// Keep what this commit already did to the metadata (foreign changes seen, records purged).
+							SaveMetadata(metadata);
+							throw new LcmCommitLogFullException(reason + " The changes were not saved.", recordLargerThanLog);
+						}
+						// The master writes the XML file, so it keeps its commit there and skips only the log record.
+						// Other peers find the generation missing from the log and throw LcmReloadRequiredException.
+						Logger.WriteEvent($"Shared XML master {m_peerID}: {reason} Generation {commitRec.WriteGeneration} was written only to the XML file; other peers must reload.");
 					}
 					else
 					{
@@ -517,23 +548,24 @@ namespace SIL.LCModel.Infrastructure.Impl
 
 			int minPeerGeneration = metadata.Peers.Select(p => p.Key == m_peerID ? metadata.CurrentGeneration : p.Value.Generation).Min();
 			var unseenCommitRecs = new List<CommitLogRecord>();
+			var newerGenerations = new List<int>();
 
 			int bytesRemaining = metadata.LogLength;
 			// read all records up to the end of the file or the end of the log, whichever comes first
 			int length = Math.Min(metadata.LogLength, m_settings.SharedXMLBackendCommitLogSize - metadata.LogOffset - metadata.Padding);
-			bytesRemaining -= ReadUnseenCommitRecords(metadata, minPeerGeneration, metadata.LogOffset, length, unseenCommitRecs);
+			bytesRemaining -= ReadUnseenCommitRecords(metadata, minPeerGeneration, metadata.LogOffset, length, unseenCommitRecs, newerGenerations);
 			// if there are bytes remaining, it means that we hit the end of the file, so we need to wrap around to the beginning
 			if (bytesRemaining > 0)
-				bytesRemaining -= ReadUnseenCommitRecords(metadata, minPeerGeneration, 0, bytesRemaining, unseenCommitRecs);
+				bytesRemaining -= ReadUnseenCommitRecords(metadata, minPeerGeneration, 0, bytesRemaining, unseenCommitRecs, newerGenerations);
 			Debug.Assert(bytesRemaining == 0);
+
+			// Each generation has exactly one record, and records newer than a peer's generation are never purged.
+			// A missing generation means a master could not fit its record in the log and wrote only the XML file.
+			if (!IsContiguous(newerGenerations, metadata.Peers[m_peerID].Generation, metadata.CurrentGeneration))
+				throw new LcmReloadRequiredException(ReloadRequiredMessage);
 
 			if (unseenCommitRecs.Count == 0)
 				return false;
-
-			// check if there was enough room in the commit log for the last peer to write its commit
-			// if it was not able, then we cannot continue, because we will be out-of-sync
-			if (unseenCommitRecs[unseenCommitRecs.Count - 1].WriteGeneration < metadata.CurrentGeneration)
-				throw new InvalidOperationException("The most recent unseen commit could not be found.");
 
 			var idFactory = m_cache.ServiceLocator.GetInstance<ICmObjectIdFactory>();
 
@@ -596,7 +628,28 @@ namespace SIL.LCModel.Infrastructure.Impl
 			return true;
 		}
 
-		private int ReadUnseenCommitRecords(CommitLogMetadata metadata, int minPeerGeneration, int startOffset, int length, List<CommitLogRecord> unseenCommits)
+		private const string ReloadRequiredMessage =
+			"Changes saved by another program are missing from the shared commit log, so this program cannot "
+			+ "save or see them. Close and reopen the project to load the current data.";
+
+		/// <summary>
+		/// True if <paramref name="generations"/> is exactly the generations after <paramref name="seenGeneration"/>
+		/// up to and including <paramref name="currentGeneration"/>, in order.
+		/// </summary>
+		private static bool IsContiguous(List<int> generations, int seenGeneration, int currentGeneration)
+		{
+			int expected = seenGeneration + 1;
+			foreach (int generation in generations)
+			{
+				if (generation != expected)
+					return false;
+				expected++;
+			}
+			return expected == currentGeneration + 1;
+		}
+
+		private int ReadUnseenCommitRecords(CommitLogMetadata metadata, int minPeerGeneration, int startOffset, int length,
+			List<CommitLogRecord> unseenCommits, List<int> newerGenerations)
 		{
 			if (length == 0)
 				return 0;
@@ -608,6 +661,8 @@ namespace SIL.LCModel.Infrastructure.Impl
 				{
 					long startPos = stream.Position;
 					var rec = Serializer.DeserializeWithLengthPrefix<CommitLogRecord>(stream, PrefixStyle.Base128, 1);
+					if (rec.WriteGeneration > generation)
+						newerGenerations.Add(rec.WriteGeneration);
 					if (rec.WriteGeneration > generation && rec.Source != m_peerID)
 						unseenCommits.Add(rec);
 					// remove the record from the commit log once all peers have seen it and it has been written to disk
