@@ -23,7 +23,7 @@ namespace SIL.LCModel.Infrastructure.Impl
 	/// implemented as a circular buffer of commit records. A single peer is responsible for updating
 	/// the XML file.
 	/// </summary>
-	internal class SharedXMLBackendProvider : XMLBackendProvider
+	internal class SharedXMLBackendProvider : XMLBackendProvider, IForeignChangeMonitor
 	{
 		internal const int PageSize = 4096;
 		private const int CommitLogMetadataFileSize = 1 * PageSize;
@@ -484,6 +484,30 @@ namespace SIL.LCModel.Infrastructure.Impl
 
 				SaveMetadata(metadata);
 				return true;
+			}
+		}
+
+		/// <summary>
+		/// Compares this peer's generation with the commit log's current generation. Every commit
+		/// advances the current generation, and this peer's own commits advance its generation with it,
+		/// so a gap means another peer has committed since this one last read the log.
+		/// </summary>
+		/// <remarks>
+		/// Called from the autosave timer thread, so it never touches the cache. It returns false
+		/// rather than throw while the provider is starting up or shutting down.
+		/// </remarks>
+		public bool HasUnseenForeignChanges()
+		{
+			GlobalMutex mutex = m_commitLogMutex;
+			MemoryMappedFile metadataFile = m_commitLogMetadata;
+			if (mutex == null || metadataFile == null)
+				return false;
+			using (mutex.Lock())
+			using (MemoryMappedViewStream stream = metadataFile.CreateViewStream())
+			{
+				return TryGetMetadata(stream, out CommitLogMetadata metadata)
+					&& metadata.Peers.TryGetValue(m_peerID, out CommitLogPeer peer)
+					&& peer.Generation < metadata.CurrentGeneration;
 			}
 		}
 

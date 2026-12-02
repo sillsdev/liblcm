@@ -269,4 +269,17 @@ namespace SIL.LCModel.Infrastructure
 		bool Commit(HashSet<ICmObjectOrSurrogate> newbies, HashSet<ICmObjectOrSurrogate> dirtballs, HashSet<ICmObjectId> goners);
 		void CompleteAllCommits();
 	}
+
+	/// <summary>
+	/// A data storer shared with other processes, whose commits this one reads only when it commits.
+	/// </summary>
+	internal interface IForeignChangeMonitor
+	{
+		/// <summary>
+		/// Returns true if another peer has committed changes this one has not yet read.
+		/// Cheap enough to call once a second from a timer thread; reads only the shared metadata
+		/// and changes nothing.
+		/// </summary>
+		bool HasUnseenForeignChanges();
+	}
 }
