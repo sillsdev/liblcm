@@ -71,10 +71,15 @@ jobs:
     - name: Build
       run: dotnet build --configuration Release
 
+    # .NET SDK 11 cannot run .NET Framework tests under Mono, so Linux tests net8.0 only.
     - name: Test on Linux
       run: |
         . environ
-        dotnet test --no-restore --no-build -p:ParallelizeAssembly=false --configuration Release --logger:"trx;LogFilePrefix=results" --results-directory ./test-results
+        status=0
+        for project in tests/*/*.csproj; do
+          dotnet test "$project" --framework net8.0 --no-restore --no-build -p:ParallelizeAssembly=false --configuration Release --logger:"trx;LogFilePrefix=results" --results-directory ./test-results || status=1
+        done
+        exit $status
       if: matrix.os == 'ubuntu-22.04'
 
     - name: Test on Windows
