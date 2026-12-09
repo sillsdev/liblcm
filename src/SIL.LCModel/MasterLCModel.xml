@@ -37,6 +37,7 @@ The original version number was: 7000000. Be sure it has the right number of zer
 editing it.
 
 Change History: (Be sure to update the 'version' attribute in the EntireModel, when needed. (Almost always.))
+  9 December 2026 (7000073): Add AmbiguityPattern and ConcurrentForm classes, and MoMorphData.AmbiguityPatterns (owning collection). No data migration needed beyond the version bump.
   17 January 2018 (7000072): Change model so that Reversals reference senses instead of using back references
   16 March 2015 (7000071): Migrate LDML files to version 3.
   05 December 2016 (7000070): No actual model change, but a data migration to clean up bad LexRefTypes [ postponed semantic versioning until version 9 ]
@@ -204,7 +205,7 @@ Change History: (Be sure to update the 'version' attribute in the EntireModel, w
 	2 September 2009 (NA): Add schema and optional 'singleton' and 'owner' attributes to <class> element. [Nothing at all for data migration.]
 	8 August 2009 (7000000): Original file created
 -->
-<EntireModel xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="7000072" xsi:noNamespaceSchemaLocation="MasterLCModel.xsd">
+<EntireModel xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="7000073" xsi:noNamespaceSchemaLocation="MasterLCModel.xsd">
   <CellarModule id="Cellar" num="0">
 	<class num="0" id="CmObject" abstract="false" abbr="obj">
 	  <props/>
@@ -3552,6 +3553,11 @@ Change History: (Be sure to update the 'version' attribute in the EntireModel, w
 			<para>Changed from ProductivityRestrictions</para>
 		  </comment>
 		</owning>
+		<owning num="10" id="AmbiguityPatterns" card="col" sig="AmbiguityPattern">
+		  <comment>
+			<para>Expected-ambiguity patterns: sets of alternative morpheme sequences that a word is meant to have. The parser ignores them. They are kept here, beside AdhocCoProhibitions, because they refer to morphosyntactic analyses and describe the morphology, but unlike a prohibition they exclude nothing.</para>
+		  </comment>
+		</owning>
 	  </props>
 	</class>
 	<class num="41" id="MoMorphSynAnalysis" abstract="true" abbr="msa" base="CmObject" depth="0">
@@ -5226,6 +5232,84 @@ Change History: (Be sure to update the 'version' attribute in the EntireModel, w
 			<para>The LexExample model includes Translation Type and Reference, but they will be empty and not shown.</para>
 		  </comment>
 		</owning>
+	  </props>
+	</class>
+	<class num="135" id="AmbiguityPattern" abstract="false" abbr="ambp" base="CmObject" depth="0">
+	  <comment>
+		<para>An expected-ambiguity pattern: a set of alternative morpheme sequences (concurrent forms) that spell the same word, for example a syncretic affix against a homophonous sequence of two affixes. A word whose analyses differ exactly by these forms is expected to be ambiguous. The parser ignores this class; it records accepted ambiguity for review tools and regression checks.</para>
+		<para>The forms of a pattern are immutable once it is proposed: a changed set of forms is a different pattern, so a new pattern is created and the old one retired. A pattern is retired in place (RetiredBy and DateRetired) and never deleted by tools; a person may still delete it.</para>
+	  </comment>
+	  <props>
+		<owning num="1" id="Forms" card="seq" sig="ConcurrentForm">
+		  <comment>
+			<para>The alternatives. A pattern needs at least two to express an ambiguity. At most one form may have no morphemes (it stands for "no extra morpheme", the X in X versus X plus a null affix).</para>
+		  </comment>
+		</owning>
+		<rel num="2" id="PartOfSpeech" card="atomic" sig="PartOfSpeech">
+		  <comment>
+			<para>Optional narrowing: the pattern applies only to words of this category.</para>
+		  </comment>
+		</rel>
+		<rel num="3" id="InflectionClass" card="atomic" sig="MoInflClass">
+		  <comment>
+			<para>Optional narrowing: the pattern applies only to stems of this inflection class.</para>
+		  </comment>
+		</rel>
+		<rel num="4" id="Slot" card="atomic" sig="MoInflAffixSlot">
+		  <comment>
+			<para>Optional narrowing: the pattern applies only in this affix slot.</para>
+		  </comment>
+		</rel>
+		<rel num="5" id="GuideSection" card="atomic" sig="CmPossibility">
+		  <comment>
+			<para>Optional. The grammar-guide section that explains the ambiguity.</para>
+		  </comment>
+		</rel>
+		<rel num="6" id="ProposedBy" card="atomic" sig="CmAgent">
+		  <comment>
+			<para>Who proposed the pattern. CmAgent.Human tells a person from a program.</para>
+		  </comment>
+		</rel>
+		<basic num="7" id="DateProposed" sig="Time"/>
+		<rel num="8" id="ApprovedBy" card="atomic" sig="CmAgent">
+		  <comment>
+			<para>Who approved the pattern, if anyone has. A pattern is in force only when it has been approved.</para>
+		  </comment>
+		</rel>
+		<basic num="9" id="DateApproved" sig="Time"/>
+		<rel num="10" id="RetiredBy" card="atomic" sig="CmAgent">
+		  <comment>
+			<para>Who retired the pattern, if it is retired.</para>
+		  </comment>
+		</rel>
+		<basic num="11" id="DateRetired" sig="Time"/>
+		<basic num="12" id="Note" sig="MultiString">
+		  <comment>
+			<para>Free-form explanation or discussion.</para>
+		  </comment>
+		</basic>
+	  </props>
+	</class>
+	<class num="136" id="ConcurrentForm" abstract="false" abbr="cncf" base="CmObject" depth="0">
+	  <comment>
+		<para>One alternative of an AmbiguityPattern: a sequence of morphosyntactic analyses in surface order. A form with no morphemes is valid and stands for "no extra morpheme".</para>
+	  </comment>
+	  <props>
+		<rel num="1" id="Morphemes" card="seq" sig="MoMorphSynAnalysis">
+		  <comment>
+			<para>The analyses, in surface order. Never edited after the pattern is proposed.</para>
+		  </comment>
+		</rel>
+		<basic num="2" id="IsBroken" sig="Boolean">
+		  <comment>
+			<para>Set when a referenced analysis was deleted or removed. A broken form never silently shortens: it keeps the remaining morphemes and says that its meaning has changed.</para>
+		  </comment>
+		</basic>
+		<basic num="3" id="RemovedMorphemeCount" sig="Integer">
+		  <comment>
+			<para>How many referenced analyses were lost, for the warning shown to the user.</para>
+		  </comment>
+		</basic>
 	  </props>
 	</class>
   </CellarModule>
