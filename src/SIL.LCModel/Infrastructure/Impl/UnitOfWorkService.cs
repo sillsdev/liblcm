@@ -4,6 +4,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -97,6 +98,47 @@ namespace SIL.LCModel.Infrastructure.Impl
 		private bool m_fInSaveInternal;
 
 		/// <summary>
+		/// How long a save handed to the UI's marshaling target may wait to run before it is treated
+		/// as stalled. Long enough that a UI thread busy with an import or a parse is not reported.
+		/// </summary>
+		internal TimeSpan StalledDispatchTimeout { get; set; } = TimeSpan.FromSeconds(20);
+
+		/// <summary>
+		/// When another peer's commits are waiting, the user must have been idle this long before
+		/// autosave pulls them, so reconciliation does not land in the middle of typing.
+		/// </summary>
+		internal TimeSpan ForeignChangesIdleGate { get; set; } = TimeSpan.FromSeconds(1);
+
+		/// <summary>
+		/// The longest another peer's commits wait, measured from when they were first seen, before
+		/// autosave pulls them even though the user is still active.
+		/// </summary>
+		internal TimeSpan ForeignChangesMaxWait { get; set; } = TimeSpan.FromSeconds(30);
+
+		/// <summary>
+		/// The shortest time between saves made to pull another peer's commits, so a peer that
+		/// commits every second does not cause a reconciliation on every tick.
+		/// </summary>
+		internal TimeSpan ForeignChangesMinInterval { get; set; } = TimeSpan.FromSeconds(3);
+
+		// Guards the dispatch fields below, which timer threads and the UI thread both use.
+		private readonly object m_dispatchLock = new object();
+		// Identifies the one save handed to a marshaling target that has not run yet; null if none.
+		private object m_outstandingDispatch;
+		private ISynchronizeInvoke m_outstandingTarget;
+		private DateTime m_outstandingSinceUtc;
+		private bool m_stallLogged;
+		private bool m_dispatchFailureLogged;
+		// The most recent target that required marshaling; see SelectTarget.
+		private ISynchronizeInvoke m_lastMarshalingTarget;
+
+		// 1 while a timer thread is asking the backend about foreign changes.
+		private int m_checkingForeignChanges;
+		private bool m_foreignCheckFailureLogged;
+		// UTC ticks when foreign changes were first seen waiting; 0 if none are waiting.
+		private long m_foreignChangesSinceTicks;
+
+		/// <summary>
 		/// Non-null if a Save has failed due to conflicting changes (client-server only).
 		/// No further Saves can be attempted until Refresh allows these changes to be reconciled.
 		/// </summary>
@@ -171,9 +213,10 @@ namespace SIL.LCModel.Infrastructure.Impl
 			// It serves to keep undoable UOWs separate from non-undoable ones, the only things ever put on the NonUndoableStack.
 			m_currentUndoStack = m_activeUndoStack = (UndoStack)CreateUndoStack();
 
-			m_saveTimer.SynchronizingObject = ui.SynchronizeInvoke;
+			// No SynchronizingObject: OnSaveTimerElapsed reads ui.SynchronizeInvoke on every tick, because
+			// a host may hand out a window that later closes or stops pumping messages.
 			m_saveTimer.Interval = 1000;
-			m_saveTimer.Elapsed += SaveOnIdle;
+			m_saveTimer.Elapsed += OnSaveTimerElapsed;
 			m_saveTimer.Start();
 		}
 
@@ -223,7 +266,243 @@ namespace SIL.LCModel.Infrastructure.Impl
 		}
 		#endregion
 
-		void SaveOnIdle(object sender, ElapsedEventArgs e)
+		/// <summary>
+		/// Runs on a thread-pool thread once a second. Refreshes the foreign-change state, then hands
+		/// <see cref="SaveOnIdle"/> to the UI's marshaling target, or runs it here when the target is
+		/// null or does not require marshaling, as System.Timers.Timer did with a SynchronizingObject.
+		/// At most one save waits on a marshaling target at a time.
+		/// </summary>
+		private void OnSaveTimerElapsed(object sender, ElapsedEventArgs e)
+		{
+			if (IsDisposed)
+				return;
+			RefreshForeignChangeState();
+
+			ISynchronizeInvoke target;
+			object token = null;
+			lock (m_dispatchLock)
+			{
+				if (m_outstandingDispatch != null)
+				{
+					if (DateTime.UtcNow - m_outstandingSinceUtc < StalledDispatchTimeout)
+						return;
+					if (!TryReplaceStalledTarget(out target))
+						return;
+				}
+				else
+				{
+					target = SelectTarget();
+				}
+
+				if (target != null && InvokeRequired(target))
+				{
+					token = new object();
+					m_outstandingDispatch = token;
+					m_outstandingTarget = target;
+					m_outstandingSinceUtc = DateTime.UtcNow;
+				}
+				else
+				{
+					m_outstandingDispatch = null;
+					m_outstandingTarget = null;
+				}
+			}
+
+			if (token == null)
+			{
+				RunSaveOnIdleInline();
+				return;
+			}
+			try
+			{
+				target.BeginInvoke(new Action<object>(RunDispatchedSaveOnIdle), new[] { token });
+			}
+			catch (Exception ex)
+			{
+				lock (m_dispatchLock)
+				{
+					if (ReferenceEquals(m_outstandingDispatch, token))
+					{
+						m_outstandingDispatch = null;
+						m_outstandingTarget = null;
+					}
+					if (m_dispatchFailureLogged)
+						return;
+					m_dispatchFailureLogged = true;
+				}
+				m_logger?.AddBreadCrumb($"Autosave could not be handed to {target.GetType().Name}; retrying each second: {ex.GetType().Name}: {ex.Message}");
+			}
+		}
+
+		/// <summary>
+		/// Reads the UI's current marshaling target. A host that has handed out a target requiring
+		/// marshaling keeps using it while the new value is null or runs work inline, so a save never
+		/// moves onto a timer thread while the host's UI thread is still alive.
+		/// </summary>
+		/// <remarks>Called with m_dispatchLock held.</remarks>
+		private ISynchronizeInvoke SelectTarget()
+		{
+			ISynchronizeInvoke current = ReadUiTarget();
+			if (current != null && InvokeRequired(current))
+			{
+				m_lastMarshalingTarget = current;
+				return current;
+			}
+			if (m_lastMarshalingTarget != null && InvokeRequired(m_lastMarshalingTarget))
+				return m_lastMarshalingTarget;
+			m_lastMarshalingTarget = null;
+			return current;
+		}
+
+		/// <summary>
+		/// Decides what to do when the outstanding save has not run within StalledDispatchTimeout.
+		/// Logs once per stall. Re-dispatches only to a different target that requires marshaling, or,
+		/// if the stalled target no longer requires marshaling (its window is gone), to whatever
+		/// SelectTarget chooses. Returns false to keep waiting on the stalled target.
+		/// </summary>
+		/// <remarks>
+		/// Called with m_dispatchLock held. An abandoned save that runs later sees that its token is no
+		/// longer outstanding and does nothing.
+		/// </remarks>
+		private bool TryReplaceStalledTarget(out ISynchronizeInvoke target)
+		{
+			ISynchronizeInvoke stalled = m_outstandingTarget;
+			if (!m_stallLogged)
+			{
+				m_stallLogged = true;
+				m_logger?.AddBreadCrumb($"Autosave handed to {stalled?.GetType().Name} has not run in {StalledDispatchTimeout.TotalSeconds:0.#} s; it will move to another target if the UI offers one.");
+			}
+
+			if (stalled == null || !InvokeRequired(stalled))
+			{
+				if (ReferenceEquals(m_lastMarshalingTarget, stalled))
+					m_lastMarshalingTarget = null;
+				target = SelectTarget();
+				return true;
+			}
+
+			ISynchronizeInvoke current = ReadUiTarget();
+			if (current == null || ReferenceEquals(current, stalled) || !InvokeRequired(current))
+			{
+				// Running inline here could save concurrently with the busy UI thread, and queuing
+				// more work on the stalled target does not help.
+				target = null;
+				return false;
+			}
+			m_lastMarshalingTarget = current;
+			target = current;
+			return true;
+		}
+
+		private ISynchronizeInvoke ReadUiTarget()
+		{
+			try
+			{
+				return m_ui?.SynchronizeInvoke;
+			}
+			catch (Exception ex)
+			{
+				m_logger?.AddBreadCrumb($"Reading ILcmUI.SynchronizeInvoke failed: {ex.GetType().Name}: {ex.Message}");
+				return null;
+			}
+		}
+
+		private static bool InvokeRequired(ISynchronizeInvoke target)
+		{
+			try
+			{
+				return target.InvokeRequired;
+			}
+			catch (Exception)
+			{
+				// A target that cannot answer cannot be trusted to run work either.
+				return false;
+			}
+		}
+
+		/// <summary>Runs on the marshaling target's thread.</summary>
+		private void RunDispatchedSaveOnIdle(object token)
+		{
+			lock (m_dispatchLock)
+			{
+				if (!ReferenceEquals(m_outstandingDispatch, token))
+					return;
+				m_outstandingDispatch = null;
+				m_outstandingTarget = null;
+				if (m_stallLogged)
+					m_logger?.AddBreadCrumb("Autosave is running on the UI's marshaling target again.");
+				m_stallLogged = false;
+				m_dispatchFailureLogged = false;
+			}
+			try
+			{
+				SaveOnIdle(true);
+			}
+			catch (Exception ex)
+			{
+				// Rethrown so the host's UI thread reports it, as it did when the timer marshaled.
+				m_logger?.AddBreadCrumb($"Autosave failed: {ex.GetType().Name}: {ex.Message}");
+				throw;
+			}
+		}
+
+		/// <summary>Runs on the timer thread when the UI's target does not require marshaling.</summary>
+		private void RunSaveOnIdleInline()
+		{
+			try
+			{
+				SaveOnIdle(false);
+			}
+			catch (Exception ex)
+			{
+				// System.Timers.Timer swallowed this; at least leave a trace.
+				m_logger?.AddBreadCrumb($"Autosave failed: {ex.GetType().Name}: {ex.Message}");
+			}
+		}
+
+		/// <summary>
+		/// Asks a shared backend whether another peer has committed changes this one has not read,
+		/// and records when they were first seen. Runs on the timer thread so that waiting for the
+		/// commit-log mutex, which the master holds while it writes the project file, does not block
+		/// the UI thread. Only one timer thread asks at a time.
+		/// </summary>
+		private void RefreshForeignChangeState()
+		{
+			if (!(m_dataStorer is IForeignChangeMonitor monitor))
+				return;
+			if (Interlocked.CompareExchange(ref m_checkingForeignChanges, 1, 0) != 0)
+				return;
+			try
+			{
+				if (monitor.HasUnseenForeignChanges())
+					Interlocked.CompareExchange(ref m_foreignChangesSinceTicks, DateTime.UtcNow.Ticks, 0);
+				else
+					Interlocked.Exchange(ref m_foreignChangesSinceTicks, 0);
+			}
+			catch (Exception ex)
+			{
+				if (!m_foreignCheckFailureLogged)
+				{
+					m_foreignCheckFailureLogged = true;
+					m_logger?.AddBreadCrumb($"Checking for other peers' changes failed: {ex.GetType().Name}: {ex.Message}");
+				}
+			}
+			finally
+			{
+				Interlocked.Exchange(ref m_checkingForeignChanges, 0);
+			}
+		}
+
+		/// <summary>
+		/// Saves if the throttles allow it. When <paramref name="onMarshalingTarget"/> is true and
+		/// another peer's commits are waiting, a shorter path applies: save once the user has paused
+		/// for ForeignChangesIdleGate, or once the commits have waited ForeignChangesMaxWait.
+		/// </summary>
+		/// <remarks>
+		/// The shorter path is not taken inline on the timer thread, where reconciliation would run
+		/// concurrently with the consumer's own work; inline consumers keep the 10 s / 5 min cadence.
+		/// </remarks>
+		private void SaveOnIdle(bool onMarshalingTarget)
 		{
 			lock (this)
 			{
@@ -251,6 +530,18 @@ namespace SIL.LCModel.Infrastructure.Impl
 				if (m_undoStacks.Any(stack => stack.TopMarkHandle != 0))
 					return;
 				var now = DateTime.Now;
+				long foreignSinceTicks = Interlocked.Read(ref m_foreignChangesSinceTicks);
+				if (onMarshalingTarget && foreignSinceTicks != 0 && now - m_lastSave >= ForeignChangesMinInterval)
+				{
+					bool userPaused = now - m_ui.LastActivityTime >= ForeignChangesIdleGate;
+					bool waitedTooLong = DateTime.UtcNow - new DateTime(foreignSinceTicks, DateTimeKind.Utc) >= ForeignChangesMaxWait;
+					if (userPaused || waitedTooLong)
+					{
+						m_logger?.AddBreadCrumb("Saving from SaveOnIdle to read other peers' changes");
+						SaveInternal();
+						return;
+					}
+				}
 				// Don't autosave less than 10s from the last save.
 				if (now - m_lastSave < TimeSpan.FromSeconds(10.0))
 					return;
@@ -343,6 +634,8 @@ namespace SIL.LCModel.Infrastructure.Impl
 					// TODO: What happens if BEP was not able to commit?
 					throw new InvalidOperationException("Could not save the data for some reason.");
 				}
+				// The commit read every foreign change waiting in a shared backend.
+				Interlocked.Exchange(ref m_foreignChangesSinceTicks, 0);
 				// the BEP might have found a conflicting change during the commit
 				if (m_pendingReconciliation != null)
 				{

@@ -23,7 +23,7 @@ namespace SIL.LCModel.Infrastructure.Impl
 			SetNonPublicField(serviceInstance, "m_ui", null);
 
 			Assert.DoesNotThrow(() =>
-				InvokeNonPublicVoid(serviceInstance, "SaveOnIdle", null, null));
+				InvokeNonPublicVoid(serviceInstance, "SaveOnIdle", false));
 		}
 
 		/// <summary>
@@ -47,7 +47,7 @@ namespace SIL.LCModel.Infrastructure.Impl
 			SetNonPublicField(serviceInstance, "m_lastSave", DateTime.Now.AddMinutes(-10));
 
 			Assert.DoesNotThrow(() =>
-				InvokeNonPublicVoid(serviceInstance, "SaveOnIdle", null, null));
+				InvokeNonPublicVoid(serviceInstance, "SaveOnIdle", false));
 		}
 
 		private static void SetNonPublicField(object instance, string fieldName, object value)
