@@ -39,10 +39,6 @@ jobs:
       with:
         dotnet-version: 8.0.x
 
-    - name: Install mono-devel package
-      run: sudo apt-get install mono-devel
-      if: matrix.os == 'ubuntu-22.04'
-
     - name: Install icu-fw package
       run: wget -qO - http://linux.lsdev.sil.org/downloads/sil-testing.gpg | sudo tee /etc/apt/trusted.gpg.d/linux-lsdev-sil-org.asc &&
         sudo add-apt-repository "deb http://linux.lsdev.sil.org/ubuntu $(lsb_release -sc)-experimental main" &&
@@ -71,15 +67,10 @@ jobs:
     - name: Build
       run: dotnet build --configuration Release
 
-    # .NET SDK 11 cannot run .NET Framework tests under Mono, so Linux tests net8.0 only.
     - name: Test on Linux
       run: |
         . environ
-        status=0
-        for project in tests/*/*.csproj; do
-          dotnet test "$project" --framework net8.0 --no-restore --no-build -p:ParallelizeAssembly=false --configuration Release --logger:"trx;LogFilePrefix=results" --results-directory ./test-results || status=1
-        done
-        exit $status
+        dotnet test --no-restore --no-build -p:ParallelizeAssembly=false --configuration Release --logger:"trx;LogFilePrefix=results" --results-directory ./test-results
       if: matrix.os == 'ubuntu-22.04'
 
     - name: Test on Windows
