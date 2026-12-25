@@ -130,6 +130,26 @@ namespace SIL.LCModel.Infrastructure.Impl
 			Assert.That(before.Count, Is.EqualTo(Store.Objects.Count));
 		}
 
+		/// <summary>The writing systems' definitions aren't in the store, so another computer doesn't have them.</summary>
+		[Test]
+		public void TextInAnUndefinedWritingSystemIsKept()
+		{
+			var entry = AddEntry("one");
+			Change(() =>
+			{
+				var german = ((ILgWritingSystemFactory) m_cache.ServiceLocator.WritingSystemManager).get_Engine("de").Handle;
+				entry.LexemeFormOA.Form.set_String(german, TsStringUtils.MakeString("eins", german));
+			});
+			Save();
+			var before = AllXml(m_cache);
+
+			Reopen();
+
+			Assert.That(m_cache.ServiceLocator.WritingSystemManager.GetWsFromStr("de"), Is.EqualTo(0), "Not a test otherwise");
+			Assert.That(AllXml(m_cache), Is.EquivalentTo(before));
+			Assert.That(Encoding.UTF8.GetString(((ICmObjectInternal) Get<IMoForm>(entry.LexemeFormOA.Guid)).ToXmlBytes()), Does.Contain("eins"));
+		}
+
 		/// <summary/>
 		[Test]
 		public void OnlyChangesAreSaved()

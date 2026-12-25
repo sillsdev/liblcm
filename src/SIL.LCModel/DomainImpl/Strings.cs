@@ -22,6 +22,7 @@ using SIL.LCModel.Core.KernelInterfaces;
 using SIL.LCModel.Core.Text;
 using SIL.LCModel.DomainServices;
 using SIL.LCModel.Utils;
+using SIL.WritingSystems;
 
 namespace SIL.LCModel.DomainImpl
 {
@@ -930,6 +931,10 @@ namespace SIL.LCModel.DomainImpl
 			if (wsVal == null || String.IsNullOrEmpty(wsVal.Value))
 				return 0;
 			var wsHvo = wsf.GetWsFromStr(wsVal.Value);
+			// Text can be in a writing system that this project (or this computer) has no definition of. Make one, as the Run
+			// elements of other strings do, or the text would be lost when the object is saved.
+			if (wsHvo == 0 && IetfLanguageTag.IsValid(wsVal.Value))
+				wsHvo = wsf.get_Engine(wsVal.Value).Handle;
 			// Throwing out a string without a ws is probably better than crashing
 			// and preventing a db from being opened.
 			// This code currently accepts this data, only storing en__IPA and fr strings.
