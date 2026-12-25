@@ -5976,6 +5976,7 @@ namespace SIL.LCModel.DomainImpl
 		/// - Any WfiMorphBundle linked to this sense must be changed to point at the new MSA.
 		/// - Delete original MSA, if nothing uses it. (If assumeSurvives is true, caller already
 		/// knows that something still uses it.)
+		/// leSource is no longer used: the old MSA is removed from whichever entry owns it.
 		/// </summary>
 		public static void HandleOldMSA(LcmCache cache, ILexSense sense, IMoMorphSynAnalysis oldMsa, IMoMorphSynAnalysis newMsa,
 			bool assumeSurvives, ILexEntry leSource = null)
@@ -5996,11 +5997,10 @@ namespace SIL.LCModel.DomainImpl
 			if (assumeSurvives || (!oldMsa.IsValidObject || !oldMsa.CanDelete))
 				return;
 
-			// Wipe out the old MSA.
-			if (leSource != null)
-				leSource.MorphoSyntaxAnalysesOC.Remove(oldMsa);
-			else
-				sense.Entry.MorphoSyntaxAnalysesOC.Remove(oldMsa);
+			// Wipe out the old MSA. Remove it from the entry that owns it: if the sense has moved, that is
+			// not sense.Entry, and removing it from a collection it is not in deletes it but leaves its
+			// owner still holding it.
+			((ILexEntry) oldMsa.Owner).MorphoSyntaxAnalysesOC.Remove(oldMsa);
 		}
 
 		private void UpdateMorphoSyntaxAnalysesOfLexEntryRefs()
