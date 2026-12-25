@@ -26,6 +26,7 @@ namespace SIL.LCModel.Infrastructure.Impl
 
 		private TemporaryFolder m_projectsFolder;
 		private ILcmDirectories m_lcmDirectories;
+		private readonly InMemoryObjectStoreFactory m_stores = new InMemoryObjectStoreFactory();
 
 		/// <summary />
 		public BEPPortTests()
@@ -50,6 +51,11 @@ namespace SIL.LCModel.Infrastructure.Impl
 
 		#region Non-test methods.
 
+		private LcmSettings Settings()
+		{
+			return new LcmSettings { ObjectStoreFactory = m_stores };
+		}
+
 		private BackendStartupParameter GenerateBackendStartupParameters(bool isTarget, BackendProviderType type)
 		{
 			var nameSuffix = (isTarget ? "_New" : "") + m_random.Next(1000);
@@ -57,6 +63,7 @@ namespace SIL.LCModel.Infrastructure.Impl
 			switch (type)
 			{
 				case BackendProviderType.kXMLWithMemoryOnlyWsMgr:
+				case BackendProviderType.kExternalStoreWithMemoryOnlyWsMgr:
 					name = Path.Combine(m_projectsFolder.Path, LcmFileHelper.GetXmlDataFileName("TLP" + nameSuffix));
 					break;
 				//case BackendProviderType.kMemoryOnly: name = null;
@@ -151,9 +158,9 @@ namespace SIL.LCModel.Infrastructure.Impl
 		[Test]
 		[Combinatorial]
 		public void PortAllBEPsTestsUsingAnAlreadyOpenedSource(
-			[Values(BackendProviderType.kXMLWithMemoryOnlyWsMgr, BackendProviderType.kMemoryOnly)]
+			[Values(BackendProviderType.kXMLWithMemoryOnlyWsMgr, BackendProviderType.kExternalStoreWithMemoryOnlyWsMgr, BackendProviderType.kMemoryOnly)]
 			BackendProviderType sourceType,
-			[Values(BackendProviderType.kXMLWithMemoryOnlyWsMgr, BackendProviderType.kMemoryOnly)]
+			[Values(BackendProviderType.kXMLWithMemoryOnlyWsMgr, BackendProviderType.kExternalStoreWithMemoryOnlyWsMgr, BackendProviderType.kMemoryOnly)]
 			BackendProviderType targetType)
 		{
 			var sourceBackendStartupParameters = GenerateBackendStartupParameters(false, sourceType);
@@ -164,7 +171,7 @@ namespace SIL.LCModel.Infrastructure.Impl
 			var sourceProjectId = new TestProjectId(sourceBackendStartupParameters.ProjectId.Type,
 				sourceBackendStartupParameters.ProjectId.Path);
 			using (var sourceCache = LcmCache.CreateCacheWithNewBlankLangProj(sourceProjectId, "en", "fr", "en", new DummyLcmUI(),
-				m_lcmDirectories, new LcmSettings()))
+				m_lcmDirectories, Settings()))
 			{
 				// BEP is a singleton, so we shouldn't call Dispose on it. This will be done
 				// by service locator.
@@ -179,7 +186,7 @@ namespace SIL.LCModel.Infrastructure.Impl
 				var targetProjectId = new TestProjectId(targetBackendStartupParameters.ProjectId.Type,
 					targetBackendStartupParameters.ProjectId.Path);
 				using (var targetCache = LcmCache.CreateCacheCopy(targetProjectId, "en", new DummyLcmUI(),
-					m_lcmDirectories, new LcmSettings(), sourceCache))
+					m_lcmDirectories, Settings(), sourceCache))
 				{
 					// BEP is a singleton, so we shouldn't call Dispose on it. This will be done
 					// by service locator.
@@ -207,9 +214,9 @@ namespace SIL.LCModel.Infrastructure.Impl
 		[Test]
 		[Combinatorial]
 		public void PortAllBEPsTestsUsingAnUnopenedSource(
-			[Values(BackendProviderType.kXMLWithMemoryOnlyWsMgr)]
+			[Values(BackendProviderType.kXMLWithMemoryOnlyWsMgr, BackendProviderType.kExternalStoreWithMemoryOnlyWsMgr)]
 			BackendProviderType sourceType,
-			[Values(BackendProviderType.kXMLWithMemoryOnlyWsMgr, BackendProviderType.kMemoryOnly)]
+			[Values(BackendProviderType.kXMLWithMemoryOnlyWsMgr, BackendProviderType.kExternalStoreWithMemoryOnlyWsMgr, BackendProviderType.kMemoryOnly)]
 			BackendProviderType targetType)
 		{
 			var path = Path.Combine(Path.GetTempPath(), "FieldWorksTest");
@@ -224,7 +231,7 @@ namespace SIL.LCModel.Infrastructure.Impl
 			var sourceProjectId = new TestProjectId(sourceBackendStartupParameters.ProjectId.Type,
 				sourceBackendStartupParameters.ProjectId.Path);
 			using (LcmCache sourceCache = LcmCache.CreateCacheWithNewBlankLangProj(sourceProjectId, "en", "fr", "en", new DummyLcmUI(),
-				m_lcmDirectories, new LcmSettings()))
+				m_lcmDirectories, Settings()))
 			{
 				// BEP is a singleton, so we shouldn't call Dispose on it. This will be done
 				// by service locator.
@@ -238,7 +245,7 @@ namespace SIL.LCModel.Infrastructure.Impl
 			IThreadedProgress progressDlg = new DummyProgressDlg();
 			var targetProjectId = new TestProjectId(targetBackendStartupParameters.ProjectId.Type, null);
 			using (var targetCache = LcmCache.CreateCacheWithNoLangProj(targetProjectId, "en", new DummyLcmUI(),
-				m_lcmDirectories, new LcmSettings()))
+				m_lcmDirectories, Settings()))
 			{
 				// BEP is a singleton, so we shouldn't call Dispose on it. This will be done
 				// by service locator.

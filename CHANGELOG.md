@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 - [SIL.LCModel] Add GetCaptionOrHeadword() to CmPicture
 - [SIL.LCModel] `LCModelStrings.NotSure` to allow clients to know if a grammatical category is the placeholder
 - [SIL.LCModel.Utils] `DateTime` extension method `ToLCMTimeFormatWithMillisString()` (replaces `ReadWriteServices.FormatDateTime`)
+- [SIL.LCModel] `BackendProviderType.kExternalStore`, `IObjectStore` and `LcmSettings.ObjectStoreFactory`, to keep a project in a data store that isn't part of this library
 
 ### Fixed
 

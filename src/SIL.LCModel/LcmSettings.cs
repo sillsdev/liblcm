@@ -3,6 +3,7 @@
 // (http://www.gnu.org/licenses/lgpl-2.1.html)
 
 using System;
+using SIL.LCModel.Infrastructure;
 using SIL.LCModel.Infrastructure.Impl;
 using SIL.Lexicon;
 
@@ -16,6 +17,7 @@ namespace SIL.LCModel
 		private bool m_frozen;
 		private bool m_disableDataMigration;
 		private int m_sharedXMLBackendCommitLogSize;
+		private IObjectStoreFactory m_objectStoreFactory;
 
 		/// <summary>
 		/// LcmSettings include project sharing and data migration related settings.
@@ -59,6 +61,19 @@ namespace SIL.LCModel
 			{
 				CheckFrozen();
 				m_sharedXMLBackendCommitLogSize = value;
+			}
+		}
+
+		/// <summary>
+		/// Gets or sets what makes the data store for a project of type <see cref="BackendProviderType.kExternalStore"/>.
+		/// </summary>
+		public IObjectStoreFactory ObjectStoreFactory
+		{
+			get { return m_objectStoreFactory; }
+			set
+			{
+				CheckFrozen();
+				m_objectStoreFactory = value;
 			}
 		}
 

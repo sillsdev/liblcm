@@ -216,6 +216,8 @@ namespace SIL.LCModel
 					return BackendProviderType.kXML;
 				case BackendProviderType.kSharedXMLWithMemoryOnlyWsMgr:
 					return BackendProviderType.kSharedXML;
+				case BackendProviderType.kExternalStoreWithMemoryOnlyWsMgr:
+					return BackendProviderType.kExternalStore;
 				case BackendProviderType.kXML:
 					return LcmSettings.IsProjectSharingEnabled(projectId.ProjectFolder)
 						? BackendProviderType.kSharedXML
@@ -262,7 +264,8 @@ namespace SIL.LCModel
 			BackendProviderType providerType = projectId.Type;
 			bool useMemoryWsManager = (providerType == BackendProviderType.kMemoryOnly
 				|| providerType == BackendProviderType.kXMLWithMemoryOnlyWsMgr
-				|| providerType == BackendProviderType.kSharedXMLWithMemoryOnlyWsMgr);
+				|| providerType == BackendProviderType.kSharedXMLWithMemoryOnlyWsMgr
+				|| providerType == BackendProviderType.kExternalStoreWithMemoryOnlyWsMgr);
 			LcmCache createdCache = CreateCacheInternal(projectId, ui, dirs, settings);
 
 			try

@@ -121,6 +121,9 @@ namespace SIL.LCModel.IOC
 				case BackendProviderType.kSharedXML:
 					services.AddSingleton<IDataSetup, SharedXMLBackendProvider>();
 					break;
+				case BackendProviderType.kExternalStore:
+					services.AddSingleton<IDataSetup, ExternalBackendProvider>();
+					break;
 			}
 			// Register two additional interfaces of the BEP, which are injected into other services.
 			services.AddTransient<IDataStorer>(sp => (IDataStorer)sp.GetRequiredService<IDataSetup>());

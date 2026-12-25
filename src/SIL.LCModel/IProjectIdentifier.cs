@@ -52,7 +52,19 @@ namespace SIL.LCModel
 		/// repository of writing systems. There is probably no legitimate reason to use this
 		/// except for testing the shared XML BEP.
 		/// </summary>
-		kSharedXMLWithMemoryOnlyWsMgr = 105
+		kSharedXMLWithMemoryOnlyWsMgr = 105,
+
+		/// <summary>
+		/// A project in a data store that isn't part of this library: <see cref="LcmSettings.ObjectStoreFactory"/>.
+		/// </summary>
+		/// <remarks>uses ExternalBackendProvider</remarks>
+		kExternalStore = 106,
+
+		/// <summary>
+		/// The same as <see cref="kExternalStore"/>, but it doesn't use a real repository of writing systems. There is
+		/// probably no legitimate reason to use this except for testing.
+		/// </summary>
+		kExternalStoreWithMemoryOnlyWsMgr = 107
 	};
 	#endregion
 
