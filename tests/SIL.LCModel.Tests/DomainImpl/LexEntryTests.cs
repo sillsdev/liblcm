@@ -1114,6 +1114,310 @@ namespace SIL.LCModel.DomainImpl
 		}
 
 		/// <summary>
+		/// A subsense moved to the top level of another entry gets an MSA of that entry,
+		/// and the MSA it leaves unused is removed from the entry it came from.
+		/// </summary>
+		[TestCase(false)]
+		[TestCase(true)]
+		public void MoveSubsenseToTopLevelOfOtherEntry_UsesMsaOfTargetEntry(bool useInsert)
+		{
+			ILexEntry source = null, target = null;
+			ILexSense moved = null;
+			IMoMorphSynAnalysis oldMsa = null;
+			IPartOfSpeech verb = null;
+			UndoableUnitOfWorkHelper.Do("doit", "undoit", Cache.ActionHandlerAccessor, () =>
+			{
+				var noun = MakePartOfSpeech("Noun");
+				verb = MakePartOfSpeech("Verb");
+				source = MakeEntry("bank", "money place", noun);
+				moved = MakeSenseWithNewMsa(source.SensesOS[0], "to tilt", verb);
+				oldMsa = moved.MorphoSyntaxAnalysisRA;
+				target = MakeEntry("tilt", "lean", noun);
+
+				if (useInsert)
+					target.SensesOS.Insert(1, moved);
+				else
+					target.SensesOS.Add(moved);
+			});
+
+			Assert.That(moved.Owner, Is.EqualTo(target));
+			Assert.That(((IMoStemMsa) moved.MorphoSyntaxAnalysisRA).PartOfSpeechRA, Is.EqualTo(verb));
+			AssertMsasConsistent(source, target, oldMsa);
+		}
+
+		/// <summary>
+		/// A top-level sense moved under a sense of another entry gets an MSA of that entry,
+		/// and the MSA it leaves unused is removed from the entry it came from.
+		/// </summary>
+		[TestCase(false)]
+		[TestCase(true)]
+		public void MoveSenseUnderSenseOfOtherEntry_UsesMsaOfTargetEntry(bool useInsert)
+		{
+			ILexEntry source = null, target = null;
+			ILexSense moved = null;
+			IMoMorphSynAnalysis oldMsa = null;
+			IPartOfSpeech verb = null;
+			UndoableUnitOfWorkHelper.Do("doit", "undoit", Cache.ActionHandlerAccessor, () =>
+			{
+				var noun = MakePartOfSpeech("Noun");
+				verb = MakePartOfSpeech("Verb");
+				source = MakeEntry("bank", "money place", noun);
+				moved = MakeSenseWithNewMsa(source, "to tilt", verb);
+				oldMsa = moved.MorphoSyntaxAnalysisRA;
+				target = MakeEntry("tilt", "lean", noun);
+
+				if (useInsert)
+					target.SensesOS[0].SensesOS.Insert(0, moved);
+				else
+					target.SensesOS[0].SensesOS.Add(moved);
+			});
+
+			Assert.That(moved.Owner, Is.EqualTo(target.SensesOS[0]));
+			Assert.That(((IMoStemMsa) moved.MorphoSyntaxAnalysisRA).PartOfSpeechRA, Is.EqualTo(verb));
+			AssertMsasConsistent(source, target, oldMsa);
+		}
+
+		/// <summary>
+		/// A top-level sense moved to the top level of another entry, taking along a subsense that shares its MSA.
+		/// Both get the same MSA of the target entry.
+		/// </summary>
+		[TestCase(false)]
+		[TestCase(true)]
+		public void MoveSenseWithSubsenseSharingMsaToOtherEntry_BothUseSameMsaOfTargetEntry(bool useInsert)
+		{
+			ILexEntry source = null, target = null;
+			ILexSense moved = null, subsense = null;
+			IMoMorphSynAnalysis oldMsa = null;
+			IPartOfSpeech verb = null;
+			UndoableUnitOfWorkHelper.Do("doit", "undoit", Cache.ActionHandlerAccessor, () =>
+			{
+				var noun = MakePartOfSpeech("Noun");
+				verb = MakePartOfSpeech("Verb");
+				source = MakeEntry("bank", "money place", noun);
+				moved = MakeSenseWithNewMsa(source, "to tilt", verb);
+				oldMsa = moved.MorphoSyntaxAnalysisRA;
+				subsense = MakeSense(moved, "to tilt sharply");
+				subsense.MorphoSyntaxAnalysisRA = oldMsa;
+				target = MakeEntry("tilt", "lean", noun);
+
+				if (useInsert)
+					target.SensesOS.Insert(1, moved);
+				else
+					target.SensesOS.Add(moved);
+			});
+
+			Assert.That(((IMoStemMsa) moved.MorphoSyntaxAnalysisRA).PartOfSpeechRA, Is.EqualTo(verb));
+			Assert.That(subsense.MorphoSyntaxAnalysisRA, Is.EqualTo(moved.MorphoSyntaxAnalysisRA));
+			AssertMsasConsistent(source, target, oldMsa);
+		}
+
+		/// <summary>
+		/// A sense moved to another entry leaves its old MSA behind when a sense that stays still uses it.
+		/// </summary>
+		[Test]
+		public void MoveSenseSharingMsaWithRemainingSense_SourceEntryKeepsMsa()
+		{
+			ILexEntry source = null, target = null;
+			ILexSense moved = null;
+			IMoMorphSynAnalysis sharedMsa = null;
+			UndoableUnitOfWorkHelper.Do("doit", "undoit", Cache.ActionHandlerAccessor, () =>
+			{
+				var noun = MakePartOfSpeech("Noun");
+				var verb = MakePartOfSpeech("Verb");
+				source = MakeEntry("bank", "to tilt", verb);
+				sharedMsa = source.SensesOS[0].MorphoSyntaxAnalysisRA;
+				moved = MakeSense(source, "to lean over");
+				moved.MorphoSyntaxAnalysisRA = sharedMsa;
+				target = MakeEntry("tilt", "lean", noun);
+
+				target.SensesOS.Add(moved);
+			});
+
+			Assert.That(source.SensesOS[0].MorphoSyntaxAnalysisRA, Is.EqualTo(sharedMsa));
+			Assert.That(moved.MorphoSyntaxAnalysisRA, Is.Not.EqualTo(sharedMsa));
+			AssertMsasConsistent(source, target, sharedMsa, true);
+		}
+
+		/// <summary>
+		/// A sense that uses an MSA of another entry is given one of its own entry.
+		/// The old MSA, now unused, must be removed from the entry that owns it.
+		/// </summary>
+		[Test]
+		public void ChangeMsaOfSenseUsingMsaOfOtherEntry_OtherEntryKeepsNoDeletedMsa()
+		{
+			ILexEntry other = null, entry = null;
+			IMoMorphSynAnalysis otherMsa = null;
+			UndoableUnitOfWorkHelper.Do("doit", "undoit", Cache.ActionHandlerAccessor, () =>
+			{
+				var noun = MakePartOfSpeech("Noun");
+				var verb = MakePartOfSpeech("Verb");
+				other = MakeEntry("bank", "money place", noun);
+				otherMsa = MakeMsa(other, verb);
+				entry = MakeEntry("tilt", "lean", noun);
+				var sense = MakeSense(entry, "to tilt");
+				sense.MorphoSyntaxAnalysisRA = otherMsa;
+
+				sense.MorphoSyntaxAnalysisRA = entry.MorphoSyntaxAnalysesOC.First();
+			});
+
+			AssertMsasConsistent(other, entry, otherMsa);
+		}
+
+		/// <summary>
+		/// An analysis of a sense moved to another entry with Add ends up on an allomorph and MSA of that entry,
+		/// as it does for a move with Insert.
+		/// </summary>
+		[TestCase(false)]
+		[TestCase(true)]
+		public void MoveSenseToOtherEntry_AnalysisUsesAllomorphAndMsaOfTargetEntry(bool useInsert)
+		{
+			ILexEntry target = null;
+			ILexSense moved = null;
+			IWfiMorphBundle bundle = null;
+			UndoableUnitOfWorkHelper.Do("doit", "undoit", Cache.ActionHandlerAccessor, () =>
+			{
+				var noun = MakePartOfSpeech("Noun");
+				var verb = MakePartOfSpeech("Verb");
+				var source = MakeEntry("bank", "money place", noun);
+				moved = MakeSenseWithNewMsa(source, "to tilt", verb);
+				bundle = MakeAnalysis(MakeWordform("bank"), moved).MorphBundlesOS[0];
+				target = MakeEntry("tilt", "lean", noun);
+
+				if (useInsert)
+					target.SensesOS.Insert(1, moved);
+				else
+					target.SensesOS.Add(moved);
+			});
+
+			Assert.That(bundle.SenseRA, Is.EqualTo(moved));
+			Assert.That(bundle.MsaRA, Is.EqualTo(moved.MorphoSyntaxAnalysisRA));
+			Assert.That(bundle.MsaRA.Owner, Is.EqualTo(target));
+			Assert.That(bundle.MorphRA.Owner, Is.EqualTo(target));
+			Assert.That(bundle.MorphRA.Form.VernacularDefaultWritingSystem.Text, Is.EqualTo("bank"));
+		}
+
+		/// <summary>
+		/// Undoing a move to another entry puts the sense back on the MSA it had, and redoing repeats the move.
+		/// </summary>
+		[Test]
+		public void MoveSenseToOtherEntry_UndoAndRedoRestoreMsas()
+		{
+			ILexEntry source = null, target = null;
+			ILexSense moved = null;
+			IMoMorphSynAnalysis oldMsa = null;
+			UndoableUnitOfWorkHelper.Do("doit", "undoit", Cache.ActionHandlerAccessor, () =>
+			{
+				var noun = MakePartOfSpeech("Noun");
+				var verb = MakePartOfSpeech("Verb");
+				source = MakeEntry("bank", "money place", noun);
+				moved = MakeSenseWithNewMsa(source, "to tilt", verb);
+				oldMsa = moved.MorphoSyntaxAnalysisRA;
+				target = MakeEntry("tilt", "lean", noun);
+			});
+			UndoableUnitOfWorkHelper.Do("move", "unmove", Cache.ActionHandlerAccessor, () => target.SensesOS.Add(moved));
+			var newMsa = moved.MorphoSyntaxAnalysisRA;
+
+			Cache.ActionHandlerAccessor.Undo();
+			Assert.That(moved.Owner, Is.EqualTo(source));
+			Assert.That(moved.MorphoSyntaxAnalysisRA, Is.EqualTo(oldMsa));
+			Assert.That(oldMsa.IsValidObject, Is.True);
+			Assert.That(source.MorphoSyntaxAnalysesOC, Has.Member(oldMsa));
+			Assert.That(target.MorphoSyntaxAnalysesOC, Has.Count.EqualTo(1));
+
+			Cache.ActionHandlerAccessor.Redo();
+			Assert.That(moved.Owner, Is.EqualTo(target));
+			Assert.That(moved.MorphoSyntaxAnalysisRA, Is.EqualTo(newMsa));
+			AssertMsasConsistent(source, target, oldMsa);
+		}
+
+		/// <summary>
+		/// Merging an entry moves its senses, but it also moves everything they refer to, so it must not be
+		/// treated as moving senses to another entry. An analysis that uses the form of a variant of the
+		/// merged entry must keep its morph, sense and MSA.
+		/// </summary>
+		[Test]
+		public void MergeEntry_KeepsAnalysisThatUsesVariantForm()
+		{
+			ILexEntry keeper = null, went = null;
+			ILexSense sense = null;
+			IWfiMorphBundle bundle = null;
+			UndoableUnitOfWorkHelper.Do("doit", "undoit", Cache.ActionHandlerAccessor, () =>
+			{
+				var verb = MakePartOfSpeech("Verb");
+				var go = MakeEntry("go", "move", verb);
+				sense = go.SensesOS[0];
+				went = MakeEntryWithForm("went");
+				went.MakeVariantOf(go, GetVariantTypeOrCreateOne("tense"));
+				bundle = MakeAnalysis(MakeWordform("went"), sense).MorphBundlesOS[0];
+				bundle.MorphRA = went.LexemeFormOA;
+				keeper = MakeEntry("go", "depart", verb);
+
+				keeper.MergeObject(go);
+			});
+
+			Assert.That(sense.Entry, Is.EqualTo(keeper));
+			Assert.That(bundle.MorphRA, Is.EqualTo(went.LexemeFormOA));
+			Assert.That(bundle.SenseRA, Is.EqualTo(sense));
+			Assert.That(bundle.MsaRA, Is.EqualTo(sense.MorphoSyntaxAnalysisRA));
+			Assert.That(bundle.MsaRA.Owner, Is.EqualTo(keeper));
+		}
+
+		/// <summary>
+		/// Merging an entry moves its allomorphs to the surviving entry. An analysis that uses one of them
+		/// must keep using that same allomorph, and no copy of it may be made.
+		/// </summary>
+		[Test]
+		public void MergeEntry_KeepsAllomorphUsedByAnalysis_WithoutCopyingIt()
+		{
+			ILexEntry keeper = null;
+			ILexSense sense = null;
+			IMoForm allomorph = null;
+			IWfiMorphBundle bundle = null;
+			UndoableUnitOfWorkHelper.Do("doit", "undoit", Cache.ActionHandlerAccessor, () =>
+			{
+				var noun = MakePartOfSpeech("Noun");
+				var source = MakeEntry("bank", "money place", noun);
+				sense = source.SensesOS[0];
+				allomorph = MakeAllomorph(source, "banque");
+				bundle = MakeAnalysis(MakeWordform("banque"), sense).MorphBundlesOS[0];
+				bundle.MorphRA = allomorph;
+				keeper = MakeEntry("shore", "edge of water", noun);
+
+				keeper.MergeObject(source);
+			});
+
+			Assert.That(allomorph.IsValidObject, Is.True);
+			Assert.That(allomorph.Owner, Is.EqualTo(keeper));
+			Assert.That(bundle.MorphRA, Is.EqualTo(allomorph));
+			Assert.That(bundle.SenseRA, Is.EqualTo(sense));
+			Assert.That(keeper.AlternateFormsOS.Select(form => form.Form.VernacularDefaultWritingSystem.Text),
+				Is.EquivalentTo(new[] { "bank", "banque" }));
+		}
+
+		private static void AssertMsasConsistent(ILexEntry source, ILexEntry target, IMoMorphSynAnalysis oldMsa,
+			bool oldMsaSurvives = false)
+		{
+			foreach (var entry in new[] { source, target })
+			{
+				var name = entry == source ? "source" : "target";
+				Assert.That(entry.MorphoSyntaxAnalysesOC.Where(msa => !msa.IsValidObject).ToList(), Is.Empty,
+					name + " entry still owns a deleted MSA");
+				Assert.That(entry.MorphoSyntaxAnalysesOC.Where(msa => msa.Owner != entry).ToList(), Is.Empty,
+					name + " entry lists an MSA it does not own");
+				foreach (var sense in entry.AllSenses)
+				{
+					Assert.That(sense.MorphoSyntaxAnalysisRA, Is.Not.Null, name + " entry has a sense that lost its MSA");
+					Assert.That(sense.MorphoSyntaxAnalysisRA.Owner, Is.EqualTo(entry),
+						name + " entry has a sense whose MSA belongs to another entry");
+				}
+			}
+			if (oldMsaSurvives)
+				Assert.That(source.MorphoSyntaxAnalysesOC, Has.Member(oldMsa), "the MSA is still used, so the source entry should keep it");
+			else
+				Assert.That(source.MorphoSyntaxAnalysesOC, Has.No.Member(oldMsa), "the unused MSA should be gone from the source entry");
+		}
+
+		/// <summary>
 		/// Test the named method.
 		/// </summary>
 		[Test]

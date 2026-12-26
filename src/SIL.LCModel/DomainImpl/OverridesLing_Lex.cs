@@ -1150,9 +1150,7 @@ namespace SIL.LCModel.DomainImpl
 				NumberOfSensesChanged(true);
 				UpdateMorphoSyntaxAnalysesOfLexEntryRefs();
 
-				var sourceLexEntry = e.PreviousOwner as ILexEntry;
-				if (sourceLexEntry != null && !Equals(sourceLexEntry))
-					UpdateReferencesForSenseMove(sourceLexEntry, this, SensesOS[e.Index]);
+				UpdateReferencesIfSenseMovedFromOtherEntry(e);
 			}
 					break;
 				case LexEntryTags.kflidAlternateForms:
@@ -1756,6 +1754,46 @@ namespace SIL.LCModel.DomainImpl
 					});
 		}
 
+		/// <summary>
+		/// If the sense just added to this entry, at any depth, came from another entry,
+		/// make it and its subsenses use MSAs and allomorphs of this entry.
+		/// The previous owner is an entry for a top-level sense and a sense for a subsense.
+		/// </summary>
+		internal void UpdateReferencesIfSenseMovedFromOtherEntry(AddObjectEventArgs e)
+		{
+			var previousOwner = e.PreviousOwner;
+			if (previousOwner == null || !previousOwner.IsValidObject)
+				return;
+			var sourceLexEntry = previousOwner as ILexEntry ?? previousOwner.OwnerOfClass<ILexEntry>();
+			if (sourceLexEntry == null || Equals(sourceLexEntry) || sourceLexEntry == m_entryBeingMergedIn)
+				return;
+			UpdateReferencesForSenseMove(sourceLexEntry, this, (ILexSense) e.ObjectAdded);
+		}
+
+		/// <summary>
+		/// The entry whose senses, MSAs and allomorphs are all being moved into this one, if any.
+		/// Its senses keep referring to the same MSAs and allomorphs, which come along with them,
+		/// so they must not be given replacements as a sense moved on its own is.
+		/// </summary>
+		private ILexEntry m_entryBeingMergedIn;
+
+		/// <summary>
+		/// Run an action that moves the whole content of another entry into this one.
+		/// </summary>
+		internal void WhileMergingIn(ILexEntry source, Action merge)
+		{
+			var previous = m_entryBeingMergedIn;
+			m_entryBeingMergedIn = source;
+			try
+			{
+				merge();
+			}
+			finally
+			{
+				m_entryBeingMergedIn = previous;
+			}
+		}
+
 		public static void UpdateReferencesForSenseMove(ILexEntry leSource, ILexEntry leTarget, ILexSense ls)
 		{
 			var msaCorrespondence = new Dictionary<IMoMorphSynAnalysis, IMoMorphSynAnalysis>(4);
@@ -1766,6 +1804,10 @@ namespace SIL.LCModel.DomainImpl
 				{
 					var mb = source as WfiMorphBundle;
 					if (mb == null || mb.MorphRA == null)
+						continue;
+					// Already an allomorph of the target entry, so this bundle has been dealt with.
+					// This runs twice for a caller that updates the references and then moves the sense.
+					if (mb.MorphRA.Owner == leTarget)
 						continue;
 					if (leSource.LexemeFormOA == mb.MorphRA || leSource.AlternateFormsOS.Contains(mb.MorphRA))
 					{
@@ -1844,7 +1886,8 @@ namespace SIL.LCModel.DomainImpl
 		private void ReplaceMsasForSense(ILexSense ls, Dictionary<IMoMorphSynAnalysis, IMoMorphSynAnalysis> msaCorrespondence, ILexEntry leSource)
 		{
 			var msaOld = ls.MorphoSyntaxAnalysisRA;
-			if (msaOld != null)
+			// An MSA this entry already owns needs no replacement.
+			if (msaOld != null && msaOld.Owner != this)
 			{
 				IMoMorphSynAnalysis msaNew = null;
 				foreach (IMoMorphSynAnalysis msa in MorphoSyntaxAnalysesOC)
@@ -3494,7 +3537,7 @@ namespace SIL.LCModel.DomainImpl
 			flidListWithPubs.Add(mdc.GetFieldId("LexEntry", "ShowMainEntryIn", false));
 			flidListWithPubs.Add(mdc.GetFieldId("LexEntry", "PublishIn", false));
 			// Process all the fields in the source.
-			MergeSelectedPropertiesOfObject(objSrc, fLoseNoStringData, flidListWithPubs.ToArray());
+			WhileMergingIn(le, () => MergeSelectedPropertiesOfObject(objSrc, fLoseNoStringData, flidListWithPubs.ToArray()));
 			// NB: objSrc is now invalid, so don't try to use it.
 
 			List<IMoForm> formList = new List<IMoForm>();
@@ -4627,6 +4670,7 @@ namespace SIL.LCModel.DomainImpl
 					// and all its following senses and their subsenses.
 					SensesChangedPosition(e.Index);
 					((LexEntry) Entry).NumberOfSensesChanged(true);
+					((LexEntry) Entry).UpdateReferencesIfSenseMovedFromOtherEntry(e);
 					break;
 				case LexSenseTags.kflidSemanticDomains:
 					List<ICmObject> backrefs = ((CmSemanticDomain) e.ObjectAdded).ReferringSenses.Cast<ICmObject>().ToList();
@@ -5976,6 +6020,7 @@ namespace SIL.LCModel.DomainImpl
 		/// - Any WfiMorphBundle linked to this sense must be changed to point at the new MSA.
 		/// - Delete original MSA, if nothing uses it. (If assumeSurvives is true, caller already
 		/// knows that something still uses it.)
+		/// leSource is no longer used: the old MSA is removed from whichever entry owns it.
 		/// </summary>
 		public static void HandleOldMSA(LcmCache cache, ILexSense sense, IMoMorphSynAnalysis oldMsa, IMoMorphSynAnalysis newMsa,
 			bool assumeSurvives, ILexEntry leSource = null)
@@ -5996,11 +6041,10 @@ namespace SIL.LCModel.DomainImpl
 			if (assumeSurvives || (!oldMsa.IsValidObject || !oldMsa.CanDelete))
 				return;
 
-			// Wipe out the old MSA.
-			if (leSource != null)
-				leSource.MorphoSyntaxAnalysesOC.Remove(oldMsa);
-			else
-				sense.Entry.MorphoSyntaxAnalysesOC.Remove(oldMsa);
+			// Wipe out the old MSA. Remove it from the entry that owns it: if the sense has moved, that is
+			// not sense.Entry, and removing it from a collection it is not in deletes it but leaves its
+			// owner still holding it.
+			((ILexEntry) oldMsa.Owner).MorphoSyntaxAnalysesOC.Remove(oldMsa);
 		}
 
 		private void UpdateMorphoSyntaxAnalysesOfLexEntryRefs()

@@ -469,8 +469,11 @@ namespace SIL.LCModel.Application.ApplicationServices
 			for (int i = 0; i < rgpron.Length; ++i)
 				leNew.PronunciationsOS.Add(rgpron[i]);
 			ILexSense[] rgls = leOld.SensesOS.ToArray();
-			for (int i = 0; i < rgls.Length; ++i)
-				leNew.SensesOS.Add(rgls[i]);
+			((LexEntry) leNew).WhileMergingIn(leOld, () =>
+			{
+				for (int i = 0; i < rgls.Length; ++i)
+					leNew.SensesOS.Add(rgls[i]);
+			});
 			MergeDates(leOld, leNew);
 			MergeEntryRefs(leOld, leNew);
 			MergeDialectLabels(leOld, leNew);

@@ -185,9 +185,16 @@ namespace SIL.LCModel.DomainImpl
 			if (!base.CanDelete)
 				return false;
 			var servLoc = m_cache.ServiceLocator;
-			// If any surviving senses (which must belong to the same entry) refer to it, we can't delete it.
+			// If any surviving senses refer to it, we can't delete it.
 			if (((ILexEntry) Owner).AllSenses.FirstOrDefault(
 				s => s.MorphoSyntaxAnalysisRA == this && (senseToDelete == null || s != senseToDelete)) != null)
+			{
+				return false;
+			}
+			// Those senses should belong to the same entry, but one that has just moved to another entry
+			// still refers to this until it is given an MSA of its new entry.
+			if (ReferringObjects.OfType<ILexSense>().Any(
+				s => s.MorphoSyntaxAnalysisRA == this && (senseToDelete == null || s != senseToDelete)))
 			{
 				return false;
 			}
