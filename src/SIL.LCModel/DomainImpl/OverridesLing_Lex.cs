@@ -1150,9 +1150,7 @@ namespace SIL.LCModel.DomainImpl
 				NumberOfSensesChanged(true);
 				UpdateMorphoSyntaxAnalysesOfLexEntryRefs();
 
-				var sourceLexEntry = e.PreviousOwner as ILexEntry;
-				if (sourceLexEntry != null && !Equals(sourceLexEntry))
-					UpdateReferencesForSenseMove(sourceLexEntry, this, SensesOS[e.Index]);
+				UpdateReferencesIfSenseMovedFromOtherEntry(e);
 			}
 					break;
 				case LexEntryTags.kflidAlternateForms:
@@ -1756,6 +1754,21 @@ namespace SIL.LCModel.DomainImpl
 					});
 		}
 
+		/// <summary>
+		/// If the sense just added to this entry, at any depth, came from another entry,
+		/// make it and its subsenses use MSAs and allomorphs of this entry.
+		/// The previous owner is an entry for a top-level sense and a sense for a subsense.
+		/// </summary>
+		internal void UpdateReferencesIfSenseMovedFromOtherEntry(AddObjectEventArgs e)
+		{
+			var previousOwner = e.PreviousOwner;
+			if (previousOwner == null || !previousOwner.IsValidObject)
+				return;
+			var sourceLexEntry = previousOwner as ILexEntry ?? previousOwner.OwnerOfClass<ILexEntry>();
+			if (sourceLexEntry != null && !Equals(sourceLexEntry))
+				UpdateReferencesForSenseMove(sourceLexEntry, this, (ILexSense) e.ObjectAdded);
+		}
+
 		public static void UpdateReferencesForSenseMove(ILexEntry leSource, ILexEntry leTarget, ILexSense ls)
 		{
 			var msaCorrespondence = new Dictionary<IMoMorphSynAnalysis, IMoMorphSynAnalysis>(4);
@@ -1766,6 +1779,10 @@ namespace SIL.LCModel.DomainImpl
 				{
 					var mb = source as WfiMorphBundle;
 					if (mb == null || mb.MorphRA == null)
+						continue;
+					// Already an allomorph of the target entry, so this bundle has been dealt with.
+					// This runs twice for a caller that updates the references and then moves the sense.
+					if (mb.MorphRA.Owner == leTarget)
 						continue;
 					if (leSource.LexemeFormOA == mb.MorphRA || leSource.AlternateFormsOS.Contains(mb.MorphRA))
 					{
@@ -1844,7 +1861,8 @@ namespace SIL.LCModel.DomainImpl
 		private void ReplaceMsasForSense(ILexSense ls, Dictionary<IMoMorphSynAnalysis, IMoMorphSynAnalysis> msaCorrespondence, ILexEntry leSource)
 		{
 			var msaOld = ls.MorphoSyntaxAnalysisRA;
-			if (msaOld != null)
+			// An MSA this entry already owns needs no replacement.
+			if (msaOld != null && msaOld.Owner != this)
 			{
 				IMoMorphSynAnalysis msaNew = null;
 				foreach (IMoMorphSynAnalysis msa in MorphoSyntaxAnalysesOC)
@@ -4627,6 +4645,7 @@ namespace SIL.LCModel.DomainImpl
 					// and all its following senses and their subsenses.
 					SensesChangedPosition(e.Index);
 					((LexEntry) Entry).NumberOfSensesChanged(true);
+					((LexEntry) Entry).UpdateReferencesIfSenseMovedFromOtherEntry(e);
 					break;
 				case LexSenseTags.kflidSemanticDomains:
 					List<ICmObject> backrefs = ((CmSemanticDomain) e.ObjectAdded).ReferringSenses.Cast<ICmObject>().ToList();

@@ -1433,13 +1433,22 @@ namespace SIL.LCModel.DomainImpl
 			AddObjectEventArgs eventArgs = new AddObjectEventArgs(obj, Flid, m_items.Count);
 			MainObject.ValidateAddObject(eventArgs);
 
-			BasicValidityCheck(obj);
+			PrepareToAdd(obj, eventArgs);
 			var originalValue = ToGuidArray();
 
 			m_items.Add(obj);
 
 			AddObject(eventArgs);
 			m_uowService.RegisterObjectAsModified(MainObject, m_flid, originalValue, ToGuidArray());
+		}
+
+		/// <summary>
+		/// Check the object about to be added to the end of the list, and fill in anything the
+		/// side effects of adding it need to know.
+		/// </summary>
+		protected virtual void PrepareToAdd(T obj, AddObjectEventArgs eventArgs)
+		{
+			BasicValidityCheck(obj);
 		}
 
 		internal virtual void AddObject(AddObjectEventArgs args)
@@ -1894,6 +1903,19 @@ namespace SIL.LCModel.DomainImpl
 			var index = Count;
 			RemoveObjectEventArgs removeArgs;
 			PrepareToInsert(index, obj, out removeArgs);
+		}
+
+		/// <summary>
+		/// As well as the usual checks, take the object from its old owner, and report that owner
+		/// so that the side effects of Add can tell a move from another owner, as those of Insert can.
+		/// </summary>
+		protected override void PrepareToAdd(T obj, AddObjectEventArgs eventArgs)
+		{
+			base.BasicValidityCheck(obj);
+			RemoveObjectEventArgs removeArgs;
+			var insertArgs = PrepareToInsert(Count, obj, out removeArgs);
+			if (insertArgs != null)
+				eventArgs.PreviousOwner = insertArgs.PreviousOwner;
 		}
 
 		#endregion Construction and Initializing

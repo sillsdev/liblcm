@@ -304,6 +304,10 @@ namespace SIL.LCModel.Infrastructure.Impl
 			UndoableUnitOfWorkHelper.Do("undo set morphosyntacticananlysis", "redo", m_actionHandler,
 									   () =>
 									   {
+										   // Give this MSA a category, so that it does not match the one the other entry has.
+										   var pos = Cache.ServiceLocator.GetInstance<IPartOfSpeechFactory>().Create();
+										   Cache.LangProject.PartsOfSpeechOA.PossibilitiesOS.Add(pos);
+										   ((IMoStemMsa) stemMsa2).PartOfSpeechRA = pos;
 										   sense2_1.MorphoSyntaxAnalysisRA = stemMsa2;
 									   });
 
@@ -313,7 +317,9 @@ namespace SIL.LCModel.Infrastructure.Impl
 										{
 											entryKickBucket.SensesOS.Add(sense2_1);
 										});
-			Assert.That(entryRef.MorphoSyntaxAnalyses.ToList(), Has.Member(stemMsa2).And.Count.EqualTo(2));
+			// The moved sense gets a copy of its MSA in its new entry; the original belonged to the entry it left.
+			Assert.That(sense2_1.MorphoSyntaxAnalysisRA.Owner, Is.EqualTo(entryKickBucket));
+			Assert.That(entryRef.MorphoSyntaxAnalyses.ToList(), Has.Member(sense2_1.MorphoSyntaxAnalysisRA).And.Count.EqualTo(2));
 			CheckChange(LexEntryRefTags.kClassId, entryRef, "MorphoSyntaxAnalyses", 0, 2, 0,
 						"New sense produces extra MSA in MorphoSyntaxAnalyses.");
 
