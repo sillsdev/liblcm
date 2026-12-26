@@ -1765,8 +1765,33 @@ namespace SIL.LCModel.DomainImpl
 			if (previousOwner == null || !previousOwner.IsValidObject)
 				return;
 			var sourceLexEntry = previousOwner as ILexEntry ?? previousOwner.OwnerOfClass<ILexEntry>();
-			if (sourceLexEntry != null && !Equals(sourceLexEntry))
-				UpdateReferencesForSenseMove(sourceLexEntry, this, (ILexSense) e.ObjectAdded);
+			if (sourceLexEntry == null || Equals(sourceLexEntry) || sourceLexEntry == m_entryBeingMergedIn)
+				return;
+			UpdateReferencesForSenseMove(sourceLexEntry, this, (ILexSense) e.ObjectAdded);
+		}
+
+		/// <summary>
+		/// The entry whose senses, MSAs and allomorphs are all being moved into this one, if any.
+		/// Its senses keep referring to the same MSAs and allomorphs, which come along with them,
+		/// so they must not be given replacements as a sense moved on its own is.
+		/// </summary>
+		private ILexEntry m_entryBeingMergedIn;
+
+		/// <summary>
+		/// Run an action that moves the whole content of another entry into this one.
+		/// </summary>
+		internal void WhileMergingIn(ILexEntry source, Action merge)
+		{
+			var previous = m_entryBeingMergedIn;
+			m_entryBeingMergedIn = source;
+			try
+			{
+				merge();
+			}
+			finally
+			{
+				m_entryBeingMergedIn = previous;
+			}
 		}
 
 		public static void UpdateReferencesForSenseMove(ILexEntry leSource, ILexEntry leTarget, ILexSense ls)
@@ -3512,7 +3537,7 @@ namespace SIL.LCModel.DomainImpl
 			flidListWithPubs.Add(mdc.GetFieldId("LexEntry", "ShowMainEntryIn", false));
 			flidListWithPubs.Add(mdc.GetFieldId("LexEntry", "PublishIn", false));
 			// Process all the fields in the source.
-			MergeSelectedPropertiesOfObject(objSrc, fLoseNoStringData, flidListWithPubs.ToArray());
+			WhileMergingIn(le, () => MergeSelectedPropertiesOfObject(objSrc, fLoseNoStringData, flidListWithPubs.ToArray()));
 			// NB: objSrc is now invalid, so don't try to use it.
 
 			List<IMoForm> formList = new List<IMoForm>();

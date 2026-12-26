@@ -1263,6 +1263,137 @@ namespace SIL.LCModel.DomainImpl
 			AssertMsasConsistent(other, entry, otherMsa);
 		}
 
+		/// <summary>
+		/// An analysis of a sense moved to another entry with Add ends up on an allomorph and MSA of that entry,
+		/// as it does for a move with Insert.
+		/// </summary>
+		[TestCase(false)]
+		[TestCase(true)]
+		public void MoveSenseToOtherEntry_AnalysisUsesAllomorphAndMsaOfTargetEntry(bool useInsert)
+		{
+			ILexEntry target = null;
+			ILexSense moved = null;
+			IWfiMorphBundle bundle = null;
+			UndoableUnitOfWorkHelper.Do("doit", "undoit", Cache.ActionHandlerAccessor, () =>
+			{
+				var noun = MakePartOfSpeech("Noun");
+				var verb = MakePartOfSpeech("Verb");
+				var source = MakeEntry("bank", "money place", noun);
+				moved = MakeSenseWithNewMsa(source, "to tilt", verb);
+				bundle = MakeAnalysis(MakeWordform("bank"), moved).MorphBundlesOS[0];
+				target = MakeEntry("tilt", "lean", noun);
+
+				if (useInsert)
+					target.SensesOS.Insert(1, moved);
+				else
+					target.SensesOS.Add(moved);
+			});
+
+			Assert.That(bundle.SenseRA, Is.EqualTo(moved));
+			Assert.That(bundle.MsaRA, Is.EqualTo(moved.MorphoSyntaxAnalysisRA));
+			Assert.That(bundle.MsaRA.Owner, Is.EqualTo(target));
+			Assert.That(bundle.MorphRA.Owner, Is.EqualTo(target));
+			Assert.That(bundle.MorphRA.Form.VernacularDefaultWritingSystem.Text, Is.EqualTo("bank"));
+		}
+
+		/// <summary>
+		/// Undoing a move to another entry puts the sense back on the MSA it had, and redoing repeats the move.
+		/// </summary>
+		[Test]
+		public void MoveSenseToOtherEntry_UndoAndRedoRestoreMsas()
+		{
+			ILexEntry source = null, target = null;
+			ILexSense moved = null;
+			IMoMorphSynAnalysis oldMsa = null;
+			UndoableUnitOfWorkHelper.Do("doit", "undoit", Cache.ActionHandlerAccessor, () =>
+			{
+				var noun = MakePartOfSpeech("Noun");
+				var verb = MakePartOfSpeech("Verb");
+				source = MakeEntry("bank", "money place", noun);
+				moved = MakeSenseWithNewMsa(source, "to tilt", verb);
+				oldMsa = moved.MorphoSyntaxAnalysisRA;
+				target = MakeEntry("tilt", "lean", noun);
+			});
+			UndoableUnitOfWorkHelper.Do("move", "unmove", Cache.ActionHandlerAccessor, () => target.SensesOS.Add(moved));
+			var newMsa = moved.MorphoSyntaxAnalysisRA;
+
+			Cache.ActionHandlerAccessor.Undo();
+			Assert.That(moved.Owner, Is.EqualTo(source));
+			Assert.That(moved.MorphoSyntaxAnalysisRA, Is.EqualTo(oldMsa));
+			Assert.That(oldMsa.IsValidObject, Is.True);
+			Assert.That(source.MorphoSyntaxAnalysesOC, Has.Member(oldMsa));
+			Assert.That(target.MorphoSyntaxAnalysesOC, Has.Count.EqualTo(1));
+
+			Cache.ActionHandlerAccessor.Redo();
+			Assert.That(moved.Owner, Is.EqualTo(target));
+			Assert.That(moved.MorphoSyntaxAnalysisRA, Is.EqualTo(newMsa));
+			AssertMsasConsistent(source, target, oldMsa);
+		}
+
+		/// <summary>
+		/// Merging an entry moves its senses, but it also moves everything they refer to, so it must not be
+		/// treated as moving senses to another entry. An analysis that uses the form of a variant of the
+		/// merged entry must keep its morph, sense and MSA.
+		/// </summary>
+		[Test]
+		public void MergeEntry_KeepsAnalysisThatUsesVariantForm()
+		{
+			ILexEntry keeper = null, went = null;
+			ILexSense sense = null;
+			IWfiMorphBundle bundle = null;
+			UndoableUnitOfWorkHelper.Do("doit", "undoit", Cache.ActionHandlerAccessor, () =>
+			{
+				var verb = MakePartOfSpeech("Verb");
+				var go = MakeEntry("go", "move", verb);
+				sense = go.SensesOS[0];
+				went = MakeEntryWithForm("went");
+				went.MakeVariantOf(go, GetVariantTypeOrCreateOne("tense"));
+				bundle = MakeAnalysis(MakeWordform("went"), sense).MorphBundlesOS[0];
+				bundle.MorphRA = went.LexemeFormOA;
+				keeper = MakeEntry("go", "depart", verb);
+
+				keeper.MergeObject(go);
+			});
+
+			Assert.That(sense.Entry, Is.EqualTo(keeper));
+			Assert.That(bundle.MorphRA, Is.EqualTo(went.LexemeFormOA));
+			Assert.That(bundle.SenseRA, Is.EqualTo(sense));
+			Assert.That(bundle.MsaRA, Is.EqualTo(sense.MorphoSyntaxAnalysisRA));
+			Assert.That(bundle.MsaRA.Owner, Is.EqualTo(keeper));
+		}
+
+		/// <summary>
+		/// Merging an entry moves its allomorphs to the surviving entry. An analysis that uses one of them
+		/// must keep using that same allomorph, and no copy of it may be made.
+		/// </summary>
+		[Test]
+		public void MergeEntry_KeepsAllomorphUsedByAnalysis_WithoutCopyingIt()
+		{
+			ILexEntry keeper = null;
+			ILexSense sense = null;
+			IMoForm allomorph = null;
+			IWfiMorphBundle bundle = null;
+			UndoableUnitOfWorkHelper.Do("doit", "undoit", Cache.ActionHandlerAccessor, () =>
+			{
+				var noun = MakePartOfSpeech("Noun");
+				var source = MakeEntry("bank", "money place", noun);
+				sense = source.SensesOS[0];
+				allomorph = MakeAllomorph(source, "banque");
+				bundle = MakeAnalysis(MakeWordform("banque"), sense).MorphBundlesOS[0];
+				bundle.MorphRA = allomorph;
+				keeper = MakeEntry("shore", "edge of water", noun);
+
+				keeper.MergeObject(source);
+			});
+
+			Assert.That(allomorph.IsValidObject, Is.True);
+			Assert.That(allomorph.Owner, Is.EqualTo(keeper));
+			Assert.That(bundle.MorphRA, Is.EqualTo(allomorph));
+			Assert.That(bundle.SenseRA, Is.EqualTo(sense));
+			Assert.That(keeper.AlternateFormsOS.Select(form => form.Form.VernacularDefaultWritingSystem.Text),
+				Is.EquivalentTo(new[] { "bank", "banque" }));
+		}
+
 		private static void AssertMsasConsistent(ILexEntry source, ILexEntry target, IMoMorphSynAnalysis oldMsa,
 			bool oldMsaSurvives = false)
 		{
